@@ -72,3 +72,22 @@ def test_mt5_analyze_forces_hold_on_stale_bars(monkeypatch):
     assert body["market_data_usable"] is False
     assert body["latest_bar_stale"] is True
     assert body["signal"]["confidence"] == 0.0
+
+
+def test_mt5_export_returns_completed_candles_csv(monkeypatch):
+    monkeypatch.setattr(api, "MT5ReadOnlyAdapter", FakeAdapter)
+    response = TestClient(api.app).get(
+        "/v1/mt5/export?symbol=EURUSD&timeframe=H1&count=500"
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/csv")
+    assert response.headers["x-fais-demo-account"] == "true"
+    assert response.headers["x-fais-execution"] == "disabled"
+    assert "timestamp,open,high,low,close,volume" in response.text
+    assert len(response.text.strip().splitlines()) == 121
+
+
+def test_mt5_export_rejects_unsupported_timeframe(monkeypatch):
+    monkeypatch.setattr(api, "MT5ReadOnlyAdapter", FakeAdapter)
+    response = TestClient(api.app).get("/v1/mt5/export?timeframe=W1")
+    assert response.status_code == 422

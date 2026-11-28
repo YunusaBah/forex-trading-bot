@@ -64,7 +64,7 @@ class MT5ReadOnlyAdapter:
                              "H4": mt5.TIMEFRAME_H4, "D1": mt5.TIMEFRAME_D1}
             if timeframe not in timeframe_map:
                 raise ValueError("Supported timeframes: M5, M15, M30, H1, H4, D1")
-            count = max(60, min(int(count), 2000))
+            count = max(60, min(int(count), 10000))
             rates = mt5.copy_rates_from_pos(symbol, timeframe_map[timeframe], 0, count + 1)
             if rates is None or len(rates) < 61:
                 raise MT5Unavailable(f"Insufficient MT5 candle history: {mt5.last_error()}")
