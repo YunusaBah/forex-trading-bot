@@ -1,12 +1,34 @@
-"""Conservative portfolio-level risk checks for research and paper trading.
-
-Risk is estimated from user-supplied notional exposure and stop distance. This is
-not a broker margin, pip-value, contract-size, or account-currency calculator.
-"""
+"""Portfolio correlation diagnostics and conservative paper-risk checks."""
 import math
+import pandas as pd
 
 SUPPORTED = {"EUR/USD", "GBP/USD", "XAU/USD"}
 SIDES = {"BUY", "SELL"}
+
+
+def correlation_report(returns: pd.DataFrame, min_observations: int = 30,
+                       high_correlation_threshold: float = 0.75) -> dict:
+    if returns.empty or returns.shape[1] < 2:
+        raise ValueError("At least two return series are required")
+    clean = returns.replace([float("inf"), float("-inf")], pd.NA)
+    corr = clean.corr(min_periods=min_observations)
+    pairs = []
+    for i, left in enumerate(corr.columns):
+        for right in corr.columns[i + 1:]:
+            value = corr.loc[left, right]
+            if pd.notna(value):
+                pairs.append({"left": str(left), "right": str(right),
+                              "correlation": float(value),
+                              "high_correlation": abs(float(value)) >= high_correlation_threshold})
+    counts = {str(col): int(clean[col].count()) for col in clean.columns}
+    return {
+        "method": "Pearson correlation of timestamp-aligned close-to-close returns",
+        "observations": counts,
+        "correlation_matrix": {str(row): {str(col): (None if pd.isna(corr.loc[row, col]) else float(corr.loc[row, col])) for col in corr.columns} for row in corr.index},
+        "pairs": pairs,
+        "high_correlation_threshold": high_correlation_threshold,
+        "minimum_observations": min_observations,
+    }
 
 
 def _finite_number(value, name, *, minimum=None, maximum=None):
@@ -61,7 +83,10 @@ def assess_portfolio_risk(payload: dict) -> dict:
     max_portfolio_risk = _finite_number(limits.get("max_portfolio_risk_pct", 0.03), "max_portfolio_risk_pct", minimum=0.0001, maximum=0.25)
     max_daily_loss = _finite_number(limits.get("max_daily_loss_pct", 0.02), "max_daily_loss_pct", minimum=0.0001, maximum=0.25)
     max_gross_leverage = _finite_number(limits.get("max_gross_leverage", 5.0), "max_gross_leverage", minimum=0.1, maximum=100)
-    max_positions = int(limits.get("max_positions", 3))
+    raw_max_positions = limits.get("max_positions", 3)
+    if isinstance(raw_max_positions, bool) or not isinstance(raw_max_positions, int):
+        raise ValueError("max_positions must be an integer")
+    max_positions = raw_max_positions
     if max_positions < 1 or max_positions > 20:
         raise ValueError("max_positions must be an integer between 1 and 20")
 
