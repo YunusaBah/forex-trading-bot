@@ -55,7 +55,7 @@ def train_chronological(frame: pd.DataFrame, test_fraction: float = 0.2,
         "train_rows": int(train_end), "test_rows": int(len(x) - split),
         "accuracy": float(accuracy_score(y.iloc[split:], pred)),
         "balanced_accuracy": float(balanced_accuracy_score(y.iloc[split:], pred)),
-        "test_start_index": str(x.index[split]),
+        "test_start_index": (int(x.index[split]) if isinstance(x.index[split], (int, np.integer)) else str(x.index[split])),
         "label_horizon_bars": int(horizon), "embargo_bars": int(horizon),
         "classes": [int(c) for c in model.classes_],
     }
