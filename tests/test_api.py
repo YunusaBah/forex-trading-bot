@@ -44,3 +44,15 @@ def test_market_api_identifies_synthetic_source(monkeypatch):
     response = client.get("/v1/market?symbol=EUR/USD")
     assert response.status_code == 200
     assert response.json()["synthetic"] is True
+
+
+
+def test_walk_forward_ml_backtest_trades_only_oos_predictions(monkeypatch):
+    monkeypatch.setattr(api, "get_data", lambda symbol: (sample_frame(), "test fixture"))
+    client = TestClient(api.app)
+    response = client.get("/v1/model/walk-forward-backtest?symbol=EUR/USD&train_window=300&test_window=100")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["strategy"] == "walk_forward_ml"
+    assert body["validation"]["oos_rows"] > 0
+    assert "warning" in body

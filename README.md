@@ -52,7 +52,7 @@ Never commit API keys. Provider availability, quote delay, licensing and quotas 
 - GET /v1/backtest/compare?symbol=EUR/USD — compare both rule-based baselines using the same dataset and costs.
 - POST /v1/model/train?symbol=EUR/USD — train/save a local model.
 - GET /v1/model/predict?symbol=EUR/USD — latest experimental model classification.
-- GET /v1/model/walk-forward?symbol=EUR/USD — purged rolling out-of-sample evaluation.
+- GET /v1/model/walk-forward?symbol=EUR/USD — purged rolling out-of-sample classification evaluation.\n- GET /v1/model/walk-forward-backtest?symbol=EUR/USD — cost-aware simulation trading only out-of-sample model predictions.
 - GET /v1/signals — recent signal journal.
 - GET /v1/safety — risk limits and execution status.
 - GET /v1/portfolio/correlation — timestamp-aligned cross-instrument return correlations.

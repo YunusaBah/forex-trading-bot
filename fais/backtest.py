@@ -10,7 +10,8 @@ from .features import build_features
 from .market_data import validate_ohlcv
 
 
-STRATEGIES = {"trend_following", "mean_reversion"}
+RULE_STRATEGIES = {"trend_following", "mean_reversion"}
+STRATEGIES = RULE_STRATEGIES | {"walk_forward_ml"}
 H1_BARS_PER_YEAR = 24 * 252
 
 
@@ -65,7 +66,8 @@ def run_backtest(frame: pd.DataFrame, initial_equity: float = 10000,
                  slippage_bps: float = .5, commission_bps: float = .2,
                  max_daily_loss: float = .02, max_drawdown: float = .10,
                  max_leverage: float = 10.0,
-                 strategy: str = "trend_following") -> dict:
+                 strategy: str = "trend_following",
+                 signals_by_index: dict[int, int] | None = None) -> dict:
     initial_equity = _finite(initial_equity, "initial_equity", 0.01)
     risk_fraction = _finite(risk_fraction, "risk_fraction", 0.00001, 0.005)
     spread_bps = _finite(spread_bps, "spread_bps", 0, 100)
@@ -76,6 +78,16 @@ def run_backtest(frame: pd.DataFrame, initial_equity: float = 10000,
     max_leverage = _finite(max_leverage, "max_leverage", 0.1, 100)
     if strategy not in STRATEGIES:
         raise ValueError(f"strategy must be one of {sorted(STRATEGIES)}")
+    if strategy == "walk_forward_ml":
+        if not isinstance(signals_by_index, dict):
+            raise ValueError("walk_forward_ml requires out-of-sample signals_by_index")
+        for index, signal in signals_by_index.items():
+            if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+                raise ValueError("out-of-sample signal indices must be non-negative integers")
+            if isinstance(signal, bool) or signal not in {-1, 0, 1}:
+                raise ValueError("out-of-sample signals must be -1, 0 or 1")
+    elif signals_by_index is not None:
+        raise ValueError("signals_by_index is only valid for walk_forward_ml")
 
     data = validate_ohlcv(frame)
     if len(data) < 80:
@@ -169,7 +181,8 @@ def run_backtest(frame: pd.DataFrame, initial_equity: float = 10000,
                              "drawdown": float(drawdown)})
 
         if position is None and not daily_blocked:
-            side = _signal(features, i, strategy)
+            side = (signals_by_index.get(i, 0) if strategy == "walk_forward_ml"
+                    else _signal(features, i, strategy))
             atr_pct = features.iloc[i].atr_pct
             atr = float(row.close) * float(atr_pct) if pd.notna(atr_pct) else 0.0
             if side and math.isfinite(atr) and atr > 0 and equity > 0:
@@ -262,7 +275,7 @@ def run_backtest(frame: pd.DataFrame, initial_equity: float = 10000,
 
 def compare_strategies(frame: pd.DataFrame, **kwargs) -> dict:
     results = {name: run_backtest(frame, strategy=name, **kwargs)
-               for name in sorted(STRATEGIES)}
+               for name in sorted(RULE_STRATEGIES)}
     return {
         "strategies": {name: {"metrics": result["metrics"],
                               "assumptions": result["assumptions"]}
