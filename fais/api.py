@@ -1,106 +1,190 @@
 from pathlib import Path
+import hashlib
 import pandas as pd
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from .config import settings
-from .market_data import TwelveDataProvider, load_csv
-from .features import build_features, FEATURE_COLUMNS
-from .model import train_chronological, save_model, load_model
+from .market_data import TwelveDataProvider, OandaClient, load_csv
+from .features import build_features
+from .model import train_chronological, save_model, load_model, walk_forward_validate
 from .backtest import run_backtest
 from .paper import PaperJournal
 
-app=FastAPI(title="FAIS Forex Intelligence API",version="0.2.1",
-    description="Research and paper-trading tools. Live order execution is intentionally disabled.")
-journal=PaperJournal(settings.database_path)
+app = FastAPI(title="FAIS Forex Intelligence API", version="0.3.0",
+    description="Research and paper-analysis tools. Broker execution is intentionally not exposed.")
+journal = PaperJournal(settings.database_path, settings.database_url)
+SUPPORTED = {"EUR/USD", "GBP/USD", "XAU/USD"}
 
-def get_data():
-    csv=Path(settings.data_dir)/"market.csv"
-    if csv.exists(): return load_csv(csv), "user-provided CSV"
+def canonical_symbol(value: str) -> str:
+    value = value.upper().replace("_", "/")
+    if "/" not in value and len(value) == 6:
+        value = value[:3] + "/" + value[3:]
+    if value not in SUPPORTED:
+        raise HTTPException(400, "Supported symbols: EUR/USD, GBP/USD, XAU/USD")
+    return value
+
+def symbol_key(symbol: str) -> str:
+    return symbol.replace("/", "_")
+
+def get_data(symbol: str = "EUR/USD"):
+    symbol = canonical_symbol(symbol)
+    key = symbol_key(symbol)
+    candidates = [Path(settings.data_dir) / f"market_{key}.csv"]
+    if symbol == "EUR/USD":
+        candidates.append(Path(settings.data_dir) / "market.csv")
+    for csv in candidates:
+        if csv.exists():
+            return load_csv(csv), f"user-provided CSV ({csv.name})"
     if settings.twelve_data_api_key:
-        return TwelveDataProvider(settings.twelve_data_api_key).fetch(), "Twelve Data API"
+        return TwelveDataProvider(settings.twelve_data_api_key).fetch(symbol=symbol), "Twelve Data API"
+    if settings.oanda_api_token:
+        return OandaClient(settings.oanda_api_token, settings.oanda_env).fetch(symbol=symbol), f"OANDA {settings.oanda_env} candle API"
     import numpy as np
-    rng=np.random.default_rng(41); n=720
-    close=1.085+np.cumsum(rng.normal(0.000015,0.00042,n)+0.00012*np.sin(np.linspace(0,8*np.pi,n)))
-    op=pd.Series(close).shift(1).fillna(close[0]).to_numpy()
-    wick=rng.uniform(.00004,.00024,n)
-    return pd.DataFrame({"timestamp":pd.date_range(end=pd.Timestamp.now(tz="UTC").floor("h"),periods=n,freq="h"),
-        "open":op,"high":np.maximum(op,close)+wick,"low":np.minimum(op,close)-wick,
-        "close":close,"volume":0}), "synthetic demonstration data"
+    seed = int(hashlib.sha256(symbol.encode()).hexdigest()[:8], 16)
+    rng = np.random.default_rng(seed)
+    n = 720
+    anchor = {"EUR/USD": 1.085, "GBP/USD": 1.270, "XAU/USD": 2350.0}[symbol]
+    scale = 0.00042 if symbol != "XAU/USD" else 1.8
+    drift = 0.000015 if symbol != "XAU/USD" else 0.025
+    close = anchor + np.cumsum(rng.normal(drift, scale, n) +
+        scale * 0.28 * np.sin(np.linspace(0, 8 * np.pi, n)))
+    op = pd.Series(close).shift(1).fillna(close[0]).to_numpy()
+    wick = rng.uniform(scale * .1, scale * .55, n)
+    return pd.DataFrame({
+        "timestamp": pd.date_range(end=pd.Timestamp.now(tz="UTC").floor("h"), periods=n, freq="h"),
+        "open": op, "high": np.maximum(op, close) + wick,
+        "low": np.minimum(op, close) - wick, "close": close, "volume": 0,
+    }), "synthetic demonstration data"
 
-@app.get("/",response_class=HTMLResponse)
+@app.get("/", response_class=HTMLResponse)
 def dashboard():
-    path=Path(__file__).resolve().parent.parent/"static"/"index.html"
+    path = Path(__file__).resolve().parent.parent / "static" / "index.html"
     return path.read_text(encoding="utf-8") if path.exists() else "<h1>FAIS API is running</h1>"
 
 @app.get("/health")
 def health():
-    return {"status":"ok","version":"0.2.1","mode":"research_paper","live_trading_enabled":False}
+    return {"status": "ok", "version": "0.3.0", "mode": "research_paper",
+        "storage_backend": "postgresql" if settings.database_url else "sqlite_local_or_ephemeral",
+        "live_trading_enabled": False, "broker_connected": False}
 
 @app.get("/v1/market")
-def market():
+def market(symbol: str = "EUR/USD"):
+    symbol = canonical_symbol(symbol)
     try:
-        frame,source=get_data()
-        return {"symbol":"EUR/USD","source":source,"bars":len(frame),
-            "latest":{k:str(v) if k=="timestamp" else float(v) for k,v in frame.iloc[-1].items()},
-            "history":[float(v) for v in frame.close.tail(180)]}
-    except Exception as exc: raise HTTPException(502,str(exc))
+        frame, source = get_data(symbol)
+        last = frame.iloc[-1]
+        return {"symbol": symbol, "source": source, "bars": len(frame),
+            "latest": {k: str(v) if k == "timestamp" else float(v) for k, v in last.items()},
+            "history": [float(v) for v in frame.close.tail(180)]}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, "Market data unavailable; verify the selected provider and data file.") from exc
 
 @app.get("/v1/analyze")
-def analyze():
+def analyze(symbol: str = "EUR/USD"):
+    symbol = canonical_symbol(symbol)
     try:
-        frame,source=get_data(); f=build_features(frame).iloc[-1]
-        action="HOLD"
-        if f.ema_gap_20>0 and f.macd_gap>0 and 50<f.rsi_14<70: action="BUY"
-        elif f.ema_gap_20<0 and f.macd_gap<0 and 30<f.rsi_14<50: action="SELL"
-        result={"symbol":"EUR/USD","timeframe":"H1","source":source,"signal":{"action":action,
-            "confidence":0.0,"rationale":"Transparent technical rule baseline; confidence is not calibrated."},
-            "features":{k:float(f[k]) for k in f.index if pd.notna(f[k])}}
-        journal.record_signal("EUR/USD",action,0.0,result["signal"]["rationale"],result)
+        frame, source = get_data(symbol)
+        f = build_features(frame).iloc[-1]
+        action = "HOLD"
+        if f.ema_gap_20 > 0 and f.macd_gap > 0 and 50 < f.rsi_14 < 70:
+            action = "BUY"
+        elif f.ema_gap_20 < 0 and f.macd_gap < 0 and 30 < f.rsi_14 < 50:
+            action = "SELL"
+        rationale = "Transparent technical rule baseline; not a calibrated probability."
+        result = {"symbol": symbol, "timeframe": "H1", "source": source,
+            "signal": {"action": action, "confidence": 0.0, "rationale": rationale},
+            "features": {k: float(f[k]) for k in f.index if pd.notna(f[k])}}
+        journal.record_signal(symbol, action, 0.0, rationale, result)
         return result
-    except Exception as exc: raise HTTPException(502,str(exc))
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, "Analysis failed; verify market data and storage configuration.") from exc
 
 @app.get("/v1/backtest")
-def backtest():
+def backtest(symbol: str = "EUR/USD"):
+    symbol = canonical_symbol(symbol)
     try:
-        frame,source=get_data()
-        result=run_backtest(frame)
-        result["data_source"]=source
+        frame, source = get_data(symbol)
+        result = run_backtest(frame)
+        result["symbol"] = symbol
+        result["data_source"] = source
         return result
-    except Exception as exc: raise HTTPException(502,str(exc))
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(400, "Backtest could not run; verify the selected dataset.") from exc
 
 @app.post("/v1/model/train")
-def train_model():
+def train_model(symbol: str = "EUR/USD"):
+    symbol = canonical_symbol(symbol)
     try:
-        frame,source=get_data()
-        result=train_chronological(frame)
-        Path(settings.data_dir).mkdir(parents=True,exist_ok=True)
-        save_model(result,str(Path(settings.data_dir)/"model.joblib"))
-        return {"status":"trained","source":source,"metrics":result.metrics,
-            "warning":"Single chronological holdout is a research diagnostic, not proof of out-of-sample profitability."}
-    except Exception as exc: raise HTTPException(400,str(exc))
+        frame, source = get_data(symbol)
+        result = train_chronological(frame)
+        Path(settings.data_dir).mkdir(parents=True, exist_ok=True)
+        save_model(result, str(Path(settings.data_dir) / f"model_{symbol_key(symbol)}.joblib"))
+        return {"status": "trained", "symbol": symbol, "source": source,
+            "metrics": result.metrics,
+            "warning": "Single chronological holdout is a research diagnostic, not proof of profitability."}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(400, "Model training failed; verify there is sufficient labelled history.") from exc
 
 @app.get("/v1/model/predict")
-def predict_model():
-    path=Path(settings.data_dir)/"model.joblib"
-    if not path.exists(): raise HTTPException(409,"Train the local model first using POST /v1/model/train")
+def predict_model(symbol: str = "EUR/USD"):
+    symbol = canonical_symbol(symbol)
+    path = Path(settings.data_dir) / f"model_{symbol_key(symbol)}.joblib"
+    if not path.exists():
+        raise HTTPException(409, "Train this symbol's local model first using POST /v1/model/train")
     try:
-        frame,source=get_data(); bundle=load_model(str(path)); features=build_features(frame).dropna()
-        row=features[bundle["features"]].iloc[[-1]]
-        model=bundle["model"]; prediction=int(model.predict(row)[0])
-        probabilities=model.predict_proba(row)[0]
-        classes=[int(x) for x in model.classes_]
-        confidence=float(max(probabilities))
-        return {"source":source,"prediction":{1:"BUY",-1:"SELL",0:"HOLD"}[prediction],
-            "confidence":confidence,"class_probabilities":{str(c):float(p) for c,p in zip(classes,probabilities)},
-            "model_metrics":bundle["metrics"],"warning":"Model output is experimental and not a calibrated trading probability."}
-    except Exception as exc: raise HTTPException(400,str(exc))
+        frame, source = get_data(symbol)
+        bundle = load_model(str(path))
+        features = build_features(frame).dropna()
+        row = features[bundle["features"]].iloc[[-1]]
+        model = bundle["model"]
+        prediction = int(model.predict(row)[0])
+        probabilities = model.predict_proba(row)[0]
+        classes = [int(x) for x in model.classes_]
+        return {"symbol": symbol, "source": source,
+            "prediction": {1: "BUY", -1: "SELL", 0: "HOLD"}[prediction],
+            "confidence": float(max(probabilities)),
+            "class_probabilities": {str(c): float(p) for c, p in zip(classes, probabilities)},
+            "model_metrics": bundle["metrics"],
+            "warning": "Model class score is not a calibrated probability of profit."}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(400, "Model prediction failed; retrain the model for this symbol.") from exc
+
+@app.get("/v1/model/walk-forward")
+def walk_forward(symbol: str = "EUR/USD",
+                 train_window: int = Query(500, ge=100, le=5000),
+                 test_window: int = Query(200, ge=20, le=2000),
+                 horizon: int = Query(3, ge=1, le=48)):
+    symbol = canonical_symbol(symbol)
+    try:
+        frame, source = get_data(symbol)
+        result = walk_forward_validate(frame, horizon=horizon,
+            train_window=train_window, test_window=test_window)
+        result["symbol"], result["source"] = symbol, source
+        result["predictions"] = result["predictions"][-50:]
+        return result
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(400, "Walk-forward validation failed; provide a longer history.") from exc
 
 @app.get("/v1/signals")
-def signals(limit: int=50):
-    return {"items":journal.recent(limit)}
+def signals(limit: int = Query(50, ge=1, le=200)):
+    return {"items": journal.recent(limit)}
 
 @app.get("/v1/safety")
 def safety():
-    return {"execution":"disabled","broker_connected":False,"live_orders_enabled":False,
-        "max_risk_per_trade":settings.max_risk_per_trade,"max_daily_loss":settings.max_daily_loss,
-        "max_open_positions":settings.max_open_positions}
+    return {"execution": "disabled", "broker_connected": False,
+        "live_orders_enabled": False, "manual_execution_only": True,
+        "max_risk_per_trade": settings.max_risk_per_trade,
+        "max_daily_loss": settings.max_daily_loss,
+        "max_open_positions": settings.max_open_positions}
