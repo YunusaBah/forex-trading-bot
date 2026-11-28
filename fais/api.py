@@ -10,6 +10,7 @@ from .features import build_features
 from .model import train_chronological, save_model, load_model, walk_forward_validate
 from .backtest import run_backtest
 from .paper import PaperJournal
+from .portfolio import correlation_report
 
 app = FastAPI(title="FAIS Forex Intelligence API", version="0.3.0",
     description="Research and paper-analysis tools. Broker execution is intentionally not exposed.")
@@ -139,8 +140,8 @@ def train_model(symbol: str = "EUR/USD"):
     try:
         frame, source = get_data(symbol)
         result = train_chronological(frame)
-        Path(settings.data_dir).mkdir(parents=True, exist_ok=True)
-        save_model(result, str(Path(settings.data_dir) / f"model_{symbol_key(symbol)}.joblib"))
+        Path(settings.model_dir).mkdir(parents=True, exist_ok=True)
+        save_model(result, str(Path(settings.model_dir) / f"model_{symbol_key(symbol)}.joblib"))
         return {"status": "trained", "symbol": symbol, "source": source,
             "metrics": result.metrics,
             "warning": "Single chronological holdout is a research diagnostic, not proof of profitability."}
@@ -204,3 +205,25 @@ def safety():
         "max_risk_per_trade": settings.max_risk_per_trade,
         "max_daily_loss": settings.max_daily_loss,
         "max_open_positions": settings.max_open_positions}
+
+
+@app.get("/v1/portfolio/correlation")
+def portfolio_correlation():
+    """Return cross-instrument return correlations as a research diagnostic."""
+    try:
+        series = {}
+        sources = {}
+        for symbol in sorted(SUPPORTED):
+            frame, source = get_data(symbol)
+            clean = frame[["timestamp", "close"]].copy()
+            clean["timestamp"] = pd.to_datetime(clean["timestamp"], utc=True)
+            clean = clean.sort_values("timestamp").drop_duplicates("timestamp")
+            returns = clean.set_index("timestamp")["close"].pct_change().rename(symbol)
+            series[symbol] = returns
+            sources[symbol] = source
+        result = correlation_report(pd.concat(series.values(), axis=1))
+        result["data_sources"] = sources
+        result["warning"] = "Correlation is historical and unstable; it is not a substitute for portfolio stress testing or instrument-specific sizing."
+        return result
+    except Exception as exc:
+        raise HTTPException(502, "Portfolio correlation could not be calculated from the available datasets.") from exc

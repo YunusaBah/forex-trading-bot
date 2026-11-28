@@ -2,6 +2,8 @@
 from __future__ import annotations
 from dataclasses import dataclass
 import joblib
+import os
+import tempfile
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
@@ -126,8 +128,18 @@ def _num(value):
     return None if pd.isna(value) else float(value)
 
 def save_model(result: ModelResult, path: str):
-    joblib.dump({"model": result.model, "features": result.feature_columns,
-                 "metrics": result.metrics}, path)
+    """Atomically persist a model bundle to avoid partial files on restart."""
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, exist_ok=True)
+    fd, temporary_path = tempfile.mkstemp(prefix=".fais-model-", suffix=".tmp", dir=directory)
+    os.close(fd)
+    try:
+        joblib.dump({"model": result.model, "features": result.feature_columns,
+                     "metrics": result.metrics}, temporary_path)
+        os.replace(temporary_path, path)
+    finally:
+        if os.path.exists(temporary_path):
+            os.unlink(temporary_path)
 
 def load_model(path: str):
     return joblib.load(path)

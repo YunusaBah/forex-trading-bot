@@ -38,3 +38,14 @@ def test_chronological_model_split():
     result=train_chronological(sample())
     assert result.metrics["test_start_index"] > 0
     assert result.metrics["test_rows"] >= 20
+
+
+def test_model_save_is_atomic_and_loadable(tmp_path):
+    from fais.model import save_model, load_model
+    result = train_chronological(sample())
+    path = tmp_path / "models" / "eurusd.joblib"
+    save_model(result, str(path))
+    bundle = load_model(str(path))
+    assert path.exists()
+    assert bundle["features"] == result.feature_columns
+    assert bundle["metrics"]["test_rows"] == result.metrics["test_rows"]

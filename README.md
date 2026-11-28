@@ -53,16 +53,21 @@ Never commit API keys. Provider availability, quote delay, licensing and quotas 
 - GET /v1/model/predict?symbol=EUR/USD — latest experimental model classification.
 - GET /v1/model/walk-forward?symbol=EUR/USD — purged rolling out-of-sample evaluation.
 - GET /v1/signals — recent signal journal.
-- GET /v1/safety — risk limits and execution status.
+- GET /v1/safety — risk limits and execution status.\n- GET /v1/portfolio/correlation — timestamp-aligned cross-instrument return correlations.
 
 Supported symbols: EUR/USD, GBP/USD and XAU/USD. Compact aliases such as EURUSD are accepted.
 
 ## Persistent journal storage
 
-SQLite is the local default. Render's free service filesystem is ephemeral, so SQLite records and saved model files can be lost on restarts/redeploys. For a durable signal journal, configure a PostgreSQL connection string as DATABASE_URL in the hosting provider's secret environment settings. The app creates the fais_signals table automatically. Do not paste database passwords into chat or commit them. Model artifacts still require a persistent mounted data directory or retraining after restart.
+SQLite is the local default. Render's free service filesystem is ephemeral, so SQLite records and saved model files can be lost on restarts/redeploys. For a durable signal journal, configure a PostgreSQL connection string as DATABASE_URL in the hosting provider's secret environment settings. The app creates the fais_signals table automatically. Do not paste database passwords into chat or commit them. Model artifacts are stored under `FAIS_MODEL_DIR` (default `data/models`). Set this to a persistent mounted directory when one is available; otherwise retrain after a Render restart/redeploy. Atomic writes protect against partially written model files but do not make an ephemeral filesystem durable.
 
 ## Safety and limitations
 
 FAIS is manual-execution research software, not an autonomous trading bot. No broker order endpoint is included, no broker is connected, and live execution is disabled by design. The risk module is a research sizing/gating component, not a substitute for broker-side controls.
 
 Backtesting remains a baseline, not an institutional-grade simulator. It does not fully model financing/swap, variable spreads, liquidity, partial fills, rejected orders, market gaps, portfolio covariance or all instrument-specific contract/tick-value conventions. Model class scores are not calibrated probabilities of profit. Historical performance does not predict future results. Not financial advice.
+
+
+## Portfolio research diagnostics
+
+The correlation endpoint aligns hourly close-to-close returns by UTC timestamp before calculating Pearson correlations. It reports sample coverage and highly correlated pairs. It is descriptive only: it does not infer contract sizes, net exposure, margin, covariance-adjusted risk or a recommended allocation. Synthetic demonstration data must not be interpreted as real market correlation.
