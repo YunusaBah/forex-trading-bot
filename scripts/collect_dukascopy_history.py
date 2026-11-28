@@ -11,7 +11,6 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-import time
 
 import pandas as pd
 
@@ -21,11 +20,11 @@ PACKAGE = "dukascopy-node@1.51.1"
 COLUMNS = ["timestamp", "open", "high", "low", "close", "volume"]
 
 
-def ten_year_start(end: date) -> date:
+def years_before(end: date, years: int) -> date:
     try:
-        return end.replace(year=end.year - 10)
+        return end.replace(year=end.year - years)
     except ValueError:  # 29 February
-        return end.replace(year=end.year - 10, day=28)
+        return end.replace(year=end.year - years, day=28)
 
 
 def date_chunks(start: date, end: date) -> list[tuple[date, date]]:
@@ -107,9 +106,12 @@ def run_download(symbol: str, timeframe: str, start: date, end: date,
     ]
     print(f"[DOWNLOAD] {' '.join(command)}")
     completed = subprocess.run(command, cwd=workdir, check=False)
-    candidates = sorted((workdir / "download").glob("*.csv")) if (workdir / "download").exists() else []
+    download_dir = workdir / "download"
+    candidates = sorted(download_dir.glob("*.csv")) if download_dir.exists() else []
     if completed.returncode != 0:
-        raise RuntimeError(f"Dukascopy CLI failed ({completed.returncode}) for {symbol} {timeframe} {start}")
+        raise RuntimeError(
+            f"Dukascopy CLI failed ({completed.returncode}) for {symbol} {timeframe} {start}"
+        )
     if not candidates:
         print(f"[EMPTY] No CSV returned for {symbol} {timeframe} {start} to {end}")
         return None
@@ -123,7 +125,7 @@ def collect(symbol: str, years: int, timeframes: list[str], output_root: Path,
             start_override: date | None, end_override: date | None,
             batch_size: int, batch_pause_ms: int) -> dict:
     end = end_override or datetime.now(timezone.utc).date()
-    start = start_override or ten_year_start(end)
+    start = start_override or years_before(end, years)
     chunks = date_chunks(start, end)
     manifest = {
         "provider": "Dukascopy public historical feed via dukascopy-node",
@@ -151,7 +153,9 @@ def collect(symbol: str, years: int, timeframes: list[str], output_root: Path,
         frames = [normalize_csv(path) for path in files]
         frames = [frame for frame in frames if not frame.empty]
         if not frames:
-            manifest["timeframes"][timeframe] = {"status": "no_data", "chunks_downloaded": len(files)}
+            manifest["timeframes"][timeframe] = {
+                "status": "no_data", "chunks_downloaded": len(files)
+            }
             continue
         combined = pd.concat(frames, ignore_index=True)
         combined = combined.sort_values("timestamp").drop_duplicates("timestamp").reset_index(drop=True)
@@ -191,7 +195,7 @@ def main() -> int:
     if args.batch_size < 1 or args.batch_size > 10 or args.batch_pause_ms < 500:
         raise SystemExit("Use batch-size 1–10 and batch-pause-ms >= 500 to avoid aggressive requests")
     end = args.to_date or datetime.now(timezone.utc).date()
-    start = args.from_date or ten_year_start(end)
+    start = args.from_date or years_before(end, args.years)
     manifest = collect(args.symbol, args.years, selected, args.output, start, end,
                        args.batch_size, args.batch_pause_ms)
     report_path = args.output / f"{args.symbol}_collection_manifest.json"
