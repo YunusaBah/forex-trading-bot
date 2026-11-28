@@ -43,10 +43,17 @@ Choose one of these sources:
 
 Never commit API keys. Provider availability, quote delay, licensing and quotas depend on the provider/account.
 
+## Local MetaTrader 5 demo observation (v0.5)
+
+A read-only MT5 adapter is available for a local Windows run alongside the desktop terminal. It refuses non-demo accounts, excludes the forming candle, treats invalid ticks as unavailable, and has no order execution methods. See docs/MT5_DEMO.md. Render cannot directly connect to a terminal running on your PC.
+
 ## API
 
 - GET /health — service status, storage backend and execution flags.
 - GET /v1/market?symbol=EUR/USD — latest bar, source and data freshness.
+- GET /v1/mt5/status — local MT5 demo terminal status (Windows only).
+- GET /v1/mt5/market?symbol=EURUSD&timeframe=H1 — completed demo candles and quote.
+- GET /v1/mt5/analyze?symbol=EURUSD — technical observation logged from completed demo candles.
 - GET /v1/analyze?symbol=EUR/USD — transparent technical baseline signal.
 - GET /v1/backtest?symbol=EUR/USD&strategy=trend_following — ATR-bracketed simulation (also supports mean_reversion).
 - GET /v1/backtest/compare?symbol=EUR/USD — compare both rule-based baselines using the same dataset and costs.

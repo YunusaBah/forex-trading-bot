@@ -11,8 +11,9 @@ from .model import train_chronological, save_model, load_model, walk_forward_val
 from .backtest import run_backtest, compare_strategies
 from .paper import PaperJournal
 from .portfolio import correlation_report, assess_portfolio_risk
+from .mt5_adapter import MT5ReadOnlyAdapter, MT5Unavailable, MT5DemoRequired
 
-app = FastAPI(title="FAIS Forex Intelligence API", version="0.4.0",
+app = FastAPI(title="FAIS Forex Intelligence API", version="0.5.0",
     description="Research and paper-analysis tools. Broker execution is intentionally not exposed.")
 journal = PaperJournal(settings.database_path, settings.database_url)
 SUPPORTED = {"EUR/USD", "GBP/USD", "XAU/USD"}
@@ -264,6 +265,67 @@ def safety():
         "max_risk_per_trade": settings.max_risk_per_trade,
         "max_daily_loss": settings.max_daily_loss,
         "max_open_positions": settings.max_open_positions}
+
+
+@app.get("/v1/mt5/status")
+def mt5_status():
+    try:
+        return MT5ReadOnlyAdapter().status()
+    except MT5DemoRequired as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except MT5Unavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@app.get("/v1/mt5/market")
+def mt5_market(symbol: str = "EURUSD",
+               timeframe: str = Query("H1", pattern="^(M5|M15|M30|H1|H4|D1)$"),
+               count: int = Query(500, ge=60, le=2000)):
+    try:
+        result = MT5ReadOnlyAdapter().market(symbol.upper(), timeframe, count)
+        candles = result.pop("candles")
+        result["latest_bar_age_seconds"] = max(
+            0.0, (pd.Timestamp.now(tz="UTC") - pd.Timestamp(candles.iloc[-1]["timestamp"])).total_seconds()
+        )
+        return result
+    except MT5DemoRequired as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except MT5Unavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/v1/mt5/analyze")
+def mt5_analyze(symbol: str = "EURUSD",
+                timeframe: str = Query("H1", pattern="^(M5|M15|M30|H1|H4|D1)$")):
+    try:
+        result = MT5ReadOnlyAdapter().market(symbol.upper(), timeframe, 500)
+        frame = result.pop("candles")
+        features = build_features(frame).dropna()
+        if features.empty:
+            raise HTTPException(422, "Not enough completed candles for feature calculation.")
+        latest = features.iloc[-1]
+        action = "HOLD"
+        if latest.ema_gap_20 > 0 and latest.macd_gap > 0 and 50 < latest.rsi_14 < 70:
+            action = "BUY"
+        elif latest.ema_gap_20 < 0 and latest.macd_gap < 0 and 30 < latest.rsi_14 < 50:
+            action = "SELL"
+        rationale = "MT5 demo completed-bar technical baseline; not a calibrated probability."
+        payload = {
+            "symbol": symbol.upper(), "timeframe": timeframe, "source": "MT5 demo terminal",
+            "signal": {"action": action, "confidence": 0.0, "rationale": rationale},
+            "latest_completed_bar": result["latest_completed_bar"],
+            "tick_available": result["tick_available"],
+            "features": {key: float(value) for key, value in latest.items() if pd.notna(value)},
+            "execution": "disabled", "orders_sent": False,
+        }
+        journal.record_signal(symbol.upper(), action, 0.0, rationale, payload)
+        return payload
+    except MT5DemoRequired as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except MT5Unavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
 
 @app.get("/v1/portfolio/correlation")
 def portfolio_correlation():
