@@ -2,6 +2,7 @@
 import json
 import os
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -13,10 +14,11 @@ class PaperJournal:
             try:
                 import psycopg
                 from psycopg.rows import dict_row
+                from psycopg.types.json import Jsonb
             except ImportError as exc:
                 raise RuntimeError("DATABASE_URL is set but psycopg is not installed") from exc
-            self._psycopg, self._dict_row = psycopg, dict_row
-            with self._connect() as db:
+            self._psycopg, self._dict_row, self._Jsonb = psycopg, dict_row, Jsonb
+            with self._session() as db:
                 db.execute("""CREATE TABLE IF NOT EXISTS fais_signals (
                     id BIGSERIAL PRIMARY KEY, created_at TIMESTAMPTZ NOT NULL,
                     symbol TEXT NOT NULL, action TEXT NOT NULL,
@@ -24,7 +26,7 @@ class PaperJournal:
                     payload JSONB NOT NULL)""")
         else:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
-            with self._connect() as db:
+            with self._session() as db:
                 db.execute("""CREATE TABLE IF NOT EXISTS signals (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL,
                     symbol TEXT NOT NULL, action TEXT NOT NULL, confidence REAL NOT NULL,
@@ -38,6 +40,18 @@ class PaperJournal:
         db.row_factory = sqlite3.Row
         return db
 
+    @contextmanager
+    def _session(self):
+        db = self._connect()
+        try:
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
     def record_signal(self, symbol: str, action: str, confidence: float,
                       rationale: str, payload: dict):
         if action not in {"BUY", "SELL", "HOLD"}:
@@ -45,24 +59,22 @@ class PaperJournal:
         if not 0 <= confidence <= 1:
             raise ValueError("Confidence must be between 0 and 1")
         created = datetime.now(timezone.utc)
-        with self._connect() as db:
+        with self._session() as db:
             if self.database_url:
                 cur = db.execute("""INSERT INTO fais_signals
                     (created_at,symbol,action,confidence,rationale,payload)
                     VALUES(%s,%s,%s,%s,%s,%s) RETURNING id""",
-                    (created, symbol, action, confidence, rationale,
-                     self._psycopg.types.json.Jsonb(payload)))
+                    (created, symbol, action, confidence, rationale, self._Jsonb(payload)))
                 return cur.fetchone()["id"]
             cur = db.execute("""INSERT INTO signals
                 (created_at,symbol,action,confidence,rationale,payload)
                 VALUES(?,?,?,?,?,?)""",
-                (created.isoformat(), symbol, action, confidence, rationale,
-                 json.dumps(payload)))
+                (created.isoformat(), symbol, action, confidence, rationale, json.dumps(payload)))
             return cur.lastrowid
 
     def recent(self, limit: int = 50):
         limit = min(max(int(limit), 1), 200)
-        with self._connect() as db:
+        with self._session() as db:
             if self.database_url:
                 rows = db.execute("""SELECT id,created_at,symbol,action,confidence,
                     rationale,payload FROM fais_signals ORDER BY id DESC LIMIT %s""",

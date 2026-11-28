@@ -1,5 +1,6 @@
 from pathlib import Path
 import hashlib
+import time
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse
@@ -26,7 +27,7 @@ def canonical_symbol(value: str) -> str:
 def symbol_key(symbol: str) -> str:
     return symbol.replace("/", "_")
 
-def get_data(symbol: str = "EUR/USD"):
+def _get_data_uncached(symbol: str = "EUR/USD"):
     symbol = canonical_symbol(symbol)
     key = symbol_key(symbol)
     candidates = [Path(settings.data_dir) / f"market_{key}.csv"]
@@ -55,6 +56,21 @@ def get_data(symbol: str = "EUR/USD"):
         "open": op, "high": np.maximum(op, close) + wick,
         "low": np.minimum(op, close) - wick, "close": close, "volume": 0,
     }), "synthetic demonstration data"
+
+
+_DATA_CACHE: dict[str, tuple[float, pd.DataFrame, str]] = {}
+_DATA_CACHE_TTL_SECONDS = 60
+
+def get_data(symbol: str = "EUR/USD"):
+    """Cache provider/synthetic candles briefly to limit duplicate API calls."""
+    symbol = canonical_symbol(symbol)
+    now = time.monotonic()
+    cached = _DATA_CACHE.get(symbol)
+    if cached and now - cached[0] < _DATA_CACHE_TTL_SECONDS:
+        return cached[1].copy(), cached[2]
+    frame, source = _get_data_uncached(symbol)
+    _DATA_CACHE[symbol] = (now, frame.copy(), source)
+    return frame, source
 
 @app.get("/", response_class=HTMLResponse)
 def dashboard():
