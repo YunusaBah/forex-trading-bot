@@ -12,6 +12,7 @@ from .backtest import run_backtest, compare_strategies
 from .paper import PaperJournal
 from .portfolio import correlation_report, assess_portfolio_risk
 from .mt5_adapter import MT5ReadOnlyAdapter, MT5Unavailable, MT5DemoRequired
+from .market_guard import assess_market_freshness
 
 app = FastAPI(title="FAIS Forex Intelligence API", version="0.5.0",
     description="Research and paper-analysis tools. Broker execution is intentionally not exposed.")
@@ -284,9 +285,10 @@ def mt5_market(symbol: str = "EURUSD",
     try:
         result = MT5ReadOnlyAdapter().market(symbol.upper(), timeframe, count)
         candles = result.pop("candles")
-        result["latest_bar_age_seconds"] = max(
-            0.0, (pd.Timestamp.now(tz="UTC") - pd.Timestamp(candles.iloc[-1]["timestamp"])).total_seconds()
+        freshness = assess_market_freshness(
+            result["latest_completed_bar"]["timestamp"], result.get("quote"), timeframe
         )
+        result.update(freshness)
         return result
     except MT5DemoRequired as exc:
         raise HTTPException(403, str(exc)) from exc
@@ -301,22 +303,31 @@ def mt5_analyze(symbol: str = "EURUSD",
                 timeframe: str = Query("H1", pattern="^(M5|M15|M30|H1|H4|D1)$")):
     try:
         result = MT5ReadOnlyAdapter().market(symbol.upper(), timeframe, 500)
+        freshness = assess_market_freshness(
+            result["latest_completed_bar"]["timestamp"], result.get("quote"), timeframe
+        )
         frame = result.pop("candles")
         features = build_features(frame).dropna()
         if features.empty:
             raise HTTPException(422, "Not enough completed candles for feature calculation.")
         latest = features.iloc[-1]
         action = "HOLD"
-        if latest.ema_gap_20 > 0 and latest.macd_gap > 0 and 50 < latest.rsi_14 < 70:
-            action = "BUY"
-        elif latest.ema_gap_20 < 0 and latest.macd_gap < 0 and 30 < latest.rsi_14 < 50:
-            action = "SELL"
-        rationale = "MT5 demo completed-bar technical baseline; not a calibrated probability."
+        if freshness["market_data_usable"]:
+            if latest.ema_gap_20 > 0 and latest.macd_gap > 0 and 50 < latest.rsi_14 < 70:
+                action = "BUY"
+            elif latest.ema_gap_20 < 0 and latest.macd_gap < 0 and 30 < latest.rsi_14 < 50:
+                action = "SELL"
+        rationale = (
+            "MT5 demo completed-bar technical baseline; not a calibrated probability."
+            if freshness["market_data_usable"]
+            else "HOLD: " + "; ".join(freshness["guard_reasons"])
+        )
         payload = {
             "symbol": symbol.upper(), "timeframe": timeframe, "source": "MT5 demo terminal",
             "signal": {"action": action, "confidence": 0.0, "rationale": rationale},
             "latest_completed_bar": result["latest_completed_bar"],
             "tick_available": result["tick_available"],
+            **freshness,
             "features": {key: float(value) for key, value in latest.items() if pd.notna(value)},
             "execution": "disabled", "orders_sent": False,
         }
