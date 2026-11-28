@@ -81,7 +81,7 @@ def dashboard():
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "version": "0.4.0", "mode": "research_paper",
+    return {"status": "ok", "version": "0.5.0", "mode": "research_paper",
         "storage_backend": "postgresql" if settings.database_url else "sqlite_local_or_ephemeral",
         "live_trading_enabled": False, "broker_connected": False}
 
