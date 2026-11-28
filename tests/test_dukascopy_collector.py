@@ -2,7 +2,7 @@ from datetime import date
 import pandas as pd
 import pytest
 
-from scripts.collect_dukascopy_history import date_chunks, normalize_csv, quality_report
+from scripts.collect_dukascopy_history import date_chunks, normalize_csv, quality_report, years_before
 
 
 def test_date_chunks_cover_range_without_overlap():
@@ -43,3 +43,8 @@ def test_quality_report_reports_range_and_gaps():
     report = quality_report(frame, "m5")
     assert report["bars"] == 3
     assert report["interval_gaps_over_1_5x_timeframe"] == 1
+
+
+def test_years_before_uses_requested_year_count():
+    assert years_before(date(2026, 11, 28), 3) == date(2023, 11, 28)
+    assert years_before(date(2024, 2, 29), 10) == date(2014, 2, 28)
