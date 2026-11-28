@@ -133,6 +133,7 @@ def collect(symbol: str, years: int, timeframes: list[str], output_root: Path,
         "symbol": symbol,
         "requested_start_date_inclusive": start.isoformat(),
         "requested_end_date_exclusive": end.isoformat(),
+        "requested_years_parameter": years,
         "price_side": "bid",
         "timeframes": {},
         "limitations": [
@@ -159,7 +160,7 @@ def collect(symbol: str, years: int, timeframes: list[str], output_root: Path,
             continue
         combined = pd.concat(frames, ignore_index=True)
         combined = combined.sort_values("timestamp").drop_duplicates("timestamp").reset_index(drop=True)
-        target = output_root / f"{symbol}_{timeframe}_{years}y_dukascopy.csv"
+        target = output_root / f"{symbol}_{timeframe}_{start}_{end}_dukascopy.csv"
         target.parent.mkdir(parents=True, exist_ok=True)
         combined.to_csv(target, index=False, date_format="%Y-%m-%dT%H:%M:%S%z")
         manifest["timeframes"][timeframe] = {

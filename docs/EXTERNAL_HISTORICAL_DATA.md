@@ -59,7 +59,7 @@ bar count before claiming coverage.
 
 ## Outputs and audit
 
-- `<symbol>_<timeframe>_<years>y_dukascopy.csv`: normalized, sorted, de-duplicated
+- `<symbol>_<timeframe>_<start-date>_<end-date>_dukascopy.csv`: normalized, sorted, de-duplicated
   UTC OHLCV data.
 - `<symbol>_collection_manifest.json`: source, requested date range, per-timeframe
   status, actual bar count, actual first/last timestamps and gap diagnostics.
