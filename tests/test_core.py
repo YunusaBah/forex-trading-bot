@@ -52,11 +52,12 @@ def test_model_save_is_atomic_and_loadable(tmp_path):
 
 
 def test_model_training_and_prediction_share_model_directory(monkeypatch, tmp_path):
-    from fais.config import settings
-    from fais.api import train_model, predict_model
-    from fais.api import get_data
-    monkeypatch.setattr(settings, "model_dir", str(tmp_path / "models"))
-    monkeypatch.setattr(settings, "data_dir", str(tmp_path / "data"))
+    from types import SimpleNamespace
+    import fais.api as api_module
+    monkeypatch.setattr(api_module, "settings", SimpleNamespace(
+        model_dir=str(tmp_path / "models"), data_dir=str(tmp_path / "data"),
+        twelve_data_api_key=None, oanda_api_token=None, oanda_env="practice"))
+    train_model, predict_model = api_module.train_model, api_module.predict_model
     train_result = train_model("EUR/USD")
     assert train_result["status"] == "trained"
     prediction = predict_model("EUR/USD")
