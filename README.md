@@ -15,7 +15,7 @@ The hosted dashboard is served at the root URL. If no CSV or provider key is con
 - Causal EMA, RSI, MACD, ATR, Bollinger width, return and volatility features.
 - Local scikit-learn Random Forest; no paid LLM/API required.
 - Chronological holdout with a label-horizon embargo.
-- Rolling walk-forward validation; each fold trains only on earlier observations and purges overlapping labels.
+- Rolling walk-forward validation; each fold trains only on earlier observations, purges overlapping labels and is capped at 10 folds by default to limit CPU use.
 - Backtest with next-bar-open entries, spread/slippage assumptions, stop-first intrabar tie-break, daily-loss/drawdown/leverage gates and final-bar liquidation.
 - Position sizing with a 0.5% maximum per-trade risk cap.
 - SQLite signal journal locally; PostgreSQL journal support via DATABASE_URL.
@@ -46,20 +46,32 @@ Never commit API keys. Provider availability, quote delay, licensing and quotas 
 ## API
 
 - GET /health — service status, storage backend and execution flags.
-- GET /v1/market?symbol=EUR/USD — latest bar, source and chart history.
+- GET /v1/market?symbol=EUR/USD — latest bar, source and data freshness.
 - GET /v1/analyze?symbol=EUR/USD — transparent technical baseline signal.
-- GET /v1/backtest?symbol=EUR/USD — risk-gated baseline simulation.
+- GET /v1/backtest?symbol=EUR/USD&strategy=trend_following — ATR-bracketed simulation (also supports mean_reversion).
+- GET /v1/backtest/compare?symbol=EUR/USD — compare both rule-based baselines using the same dataset and costs.
 - POST /v1/model/train?symbol=EUR/USD — train/save a local model.
 - GET /v1/model/predict?symbol=EUR/USD — latest experimental model classification.
-- GET /v1/model/walk-forward?symbol=EUR/USD — purged rolling out-of-sample evaluation.
+- GET /v1/model/walk-forward?symbol=EUR/USD — purged rolling out-of-sample classification evaluation.
+- GET /v1/model/walk-forward-backtest?symbol=EUR/USD — cost-aware simulation trading only out-of-sample model predictions.
 - GET /v1/signals — recent signal journal.
-- GET /v1/safety — risk limits and execution status.\n- GET /v1/portfolio/correlation — timestamp-aligned cross-instrument return correlations.
+- GET /v1/safety — risk limits and execution status.
+- GET /v1/portfolio/correlation — timestamp-aligned cross-instrument return correlations.
+- POST /v1/portfolio/risk-check — conservative paper-only portfolio stop-risk, leverage, daily-loss and position-count checks.
 
 Supported symbols: EUR/USD, GBP/USD and XAU/USD. Compact aliases such as EURUSD are accepted.
 
 ## Persistent journal storage
 
 SQLite is the local default. Render's free service filesystem is ephemeral, so SQLite records and saved model files can be lost on restarts/redeploys. For a durable signal journal, configure a PostgreSQL connection string as DATABASE_URL in the hosting provider's secret environment settings. The app creates the fais_signals table automatically. Do not paste database passwords into chat or commit them. Model artifacts are stored under `FAIS_MODEL_DIR` (default `data/models`). Set this to a persistent mounted directory when one is available; otherwise retrain after a Render restart/redeploy. Atomic writes protect against partially written model files but do not make an ephemeral filesystem durable.
+
+## Backtesting and strategy comparison
+
+The simulator uses causal ATR from completed bars, enters at the next bar open, estimates position size including estimated round-trip costs, and uses 1.5 ATR stops with 3 ATR targets. A full quoted spread is split across entry/exit; slippage and commission are charged per side. Stop gaps fill at the adverse bar open; ambiguous stop/target touches resolve to the stop. Positions still open at the end of the dataset are liquidated at the last close.
+
+Metrics include net return/P&L, trade count, win rate, profit factor, per-trade expectancy, expectancy in R, average wins/losses, maximum drawdown, consecutive win/loss streaks and H1-assumption annualized Sharpe/Sortino. Annualized risk ratios assume hourly bars across 252 trading days; do not compare them across timeframes without adjusting annualization. Strategy comparison evaluates trend-following and mean-reversion rules over the same input period. It is an in-sample descriptive comparison, not proof that the top-ranked strategy will work out-of-sample.
+
+Default simulated costs are 1.5 bps full spread, 0.5 bps slippage per side and 0.2 bps commission per side. These are placeholders, not verified broker quotes. Set realistic instrument- and account-specific costs before interpreting any result.
 
 ## Safety and limitations
 

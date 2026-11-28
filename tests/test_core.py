@@ -49,3 +49,26 @@ def test_model_save_is_atomic_and_loadable(tmp_path):
     assert path.exists()
     assert bundle["features"] == result.feature_columns
     assert bundle["metrics"]["test_rows"] == result.metrics["test_rows"]
+
+
+def test_model_training_and_prediction_share_model_directory(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    import fais.api as api_module
+    monkeypatch.setattr(api_module, "settings", SimpleNamespace(
+        model_dir=str(tmp_path / "models"), data_dir=str(tmp_path / "data"),
+        twelve_data_api_key=None, oanda_api_token=None, oanda_env="practice"))
+    train_model, predict_model = api_module.train_model, api_module.predict_model
+    train_result = train_model("EUR/USD")
+    assert train_result["status"] == "trained"
+    prediction = predict_model("EUR/USD")
+    assert prediction["symbol"] == "EUR/USD"
+    assert prediction["prediction"] in {"BUY", "SELL", "HOLD"}
+
+
+
+def test_walk_forward_fold_count_is_bounded():
+    from fais.model import walk_forward_validate
+    result = walk_forward_validate(sample(), train_window=100,
+                                   test_window=20, max_folds=2)
+    assert result["metrics"]["folds"] <= 2
+    assert result["metrics"]["max_folds"] == 2
