@@ -63,3 +63,12 @@ def test_model_training_and_prediction_share_model_directory(monkeypatch, tmp_pa
     prediction = predict_model("EUR/USD")
     assert prediction["symbol"] == "EUR/USD"
     assert prediction["prediction"] in {"BUY", "SELL", "HOLD"}
+
+
+
+def test_walk_forward_fold_count_is_bounded():
+    from fais.model import walk_forward_validate
+    result = walk_forward_validate(sample(), train_window=100,
+                                   test_window=20, max_folds=2)
+    assert result["metrics"]["folds"] <= 2
+    assert result["metrics"]["max_folds"] == 2

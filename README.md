@@ -15,7 +15,7 @@ The hosted dashboard is served at the root URL. If no CSV or provider key is con
 - Causal EMA, RSI, MACD, ATR, Bollinger width, return and volatility features.
 - Local scikit-learn Random Forest; no paid LLM/API required.
 - Chronological holdout with a label-horizon embargo.
-- Rolling walk-forward validation; each fold trains only on earlier observations and purges overlapping labels.
+- Rolling walk-forward validation; each fold trains only on earlier observations, purges overlapping labels and is capped at 10 folds by default to limit CPU use.
 - Backtest with next-bar-open entries, spread/slippage assumptions, stop-first intrabar tie-break, daily-loss/drawdown/leverage gates and final-bar liquidation.
 - Position sizing with a 0.5% maximum per-trade risk cap.
 - SQLite signal journal locally; PostgreSQL journal support via DATABASE_URL.

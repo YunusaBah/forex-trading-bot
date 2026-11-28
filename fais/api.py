@@ -207,12 +207,13 @@ def predict_model(symbol: str = "EUR/USD"):
 def walk_forward(symbol: str = "EUR/USD",
                  train_window: int = Query(500, ge=100, le=5000),
                  test_window: int = Query(200, ge=20, le=2000),
-                 horizon: int = Query(3, ge=1, le=48)):
+                 horizon: int = Query(3, ge=1, le=48),
+                 max_folds: int = Query(10, ge=1, le=20)):
     symbol = canonical_symbol(symbol)
     try:
         frame, source = get_data(symbol)
         result = walk_forward_validate(frame, horizon=horizon,
-            train_window=train_window, test_window=test_window)
+            train_window=train_window, test_window=test_window, max_folds=max_folds)
         result["symbol"], result["source"] = symbol, source
         result["predictions"] = result["predictions"][-50:]
         return result
@@ -226,6 +227,7 @@ def walk_forward_backtest(symbol: str = "EUR/USD",
                           train_window: int = Query(500, ge=100, le=5000),
                           test_window: int = Query(200, ge=20, le=2000),
                           horizon: int = Query(3, ge=1, le=48),
+                          max_folds: int = Query(10, ge=1, le=20),
                           spread_bps: float = Query(1.5, ge=0, le=100),
                           slippage_bps: float = Query(0.5, ge=0, le=100),
                           commission_bps: float = Query(0.2, ge=0, le=100)):
@@ -234,7 +236,7 @@ def walk_forward_backtest(symbol: str = "EUR/USD",
     try:
         frame, source = get_data(symbol)
         validation = walk_forward_validate(frame, horizon=horizon,
-            train_window=train_window, test_window=test_window)
+            train_window=train_window, test_window=test_window, max_folds=max_folds)
         oos_signals = {int(item["index"]): int(item["prediction"])
                        for item in validation["predictions"]}
         result = run_backtest(frame, strategy="walk_forward_ml",

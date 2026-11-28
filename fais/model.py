@@ -33,8 +33,8 @@ def make_dataset(frame: pd.DataFrame, horizon: int = 3, threshold: float = 0.000
 
 def _new_model(random_state: int = 17):
     return RandomForestClassifier(
-        n_estimators=250, max_depth=5, min_samples_leaf=8,
-        class_weight="balanced_subsample", random_state=random_state, n_jobs=-1,
+        n_estimators=150, max_depth=5, min_samples_leaf=8,
+        class_weight="balanced_subsample", random_state=random_state, n_jobs=1,
     )
 
 def train_chronological(frame: pd.DataFrame, test_fraction: float = 0.2,
@@ -65,14 +65,17 @@ def train_chronological(frame: pd.DataFrame, test_fraction: float = 0.2,
 
 def walk_forward_validate(frame: pd.DataFrame, horizon: int = 3,
                           train_window: int = 500, test_window: int = 200,
-                          threshold: float = 0.0005, random_state: int = 17) -> dict:
+                          threshold: float = 0.0005, random_state: int = 17,
+                          max_folds: int = 10) -> dict:
     """Rolling, strictly past-only folds. Purge horizon rows before each test fold."""
     if horizon < 1 or train_window < 100 or test_window < 20:
         raise ValueError("Use horizon >= 1, train_window >= 100 and test_window >= 20")
+    if isinstance(max_folds, bool) or not isinstance(max_folds, int) or not 1 <= max_folds <= 20:
+        raise ValueError("max_folds must be an integer between 1 and 20")
     x, y = make_dataset(frame, horizon=horizon, threshold=threshold)
     predictions = pd.DataFrame(index=x.index, columns=["prediction", "p_sell", "p_hold", "p_buy"])
     folds, fold_no, start = [], 0, train_window + horizon
-    while start < len(x):
+    while start < len(x) and len(folds) < max_folds:
         train_end = start - horizon
         train_start = max(0, train_end - train_window)
         test_end = min(start + test_window, len(x))
@@ -113,6 +116,7 @@ def walk_forward_validate(frame: pd.DataFrame, horizon: int = 3,
             "balanced_accuracy": float(balanced_accuracy_score(y_scored, p_scored)),
             "horizon_bars": int(horizon), "purge_bars": int(horizon),
             "train_window": int(train_window), "test_window": int(test_window),
+            "max_folds": int(max_folds),
         },
         "folds": folds,
         "predictions": [
