@@ -10,7 +10,7 @@ from .features import build_features
 from .model import train_chronological, save_model, load_model, walk_forward_validate
 from .backtest import run_backtest
 from .paper import PaperJournal
-from .portfolio import correlation_report
+from .portfolio import correlation_report, assess_portfolio_risk
 
 app = FastAPI(title="FAIS Forex Intelligence API", version="0.3.0",
     description="Research and paper-analysis tools. Broker execution is intentionally not exposed.")
@@ -206,7 +206,6 @@ def safety():
         "max_daily_loss": settings.max_daily_loss,
         "max_open_positions": settings.max_open_positions}
 
-
 @app.get("/v1/portfolio/correlation")
 def portfolio_correlation():
     """Return cross-instrument return correlations as a research diagnostic."""
@@ -227,3 +226,11 @@ def portfolio_correlation():
         return result
     except Exception as exc:
         raise HTTPException(502, "Portfolio correlation could not be calculated from the available datasets.") from exc
+
+@app.post("/v1/portfolio/risk-check")
+def portfolio_risk_check(payload: dict):
+    """Evaluate an existing portfolio plus proposed trade; never sends broker orders."""
+    try:
+        return assess_portfolio_risk(payload)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
