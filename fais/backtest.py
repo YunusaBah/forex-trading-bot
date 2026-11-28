@@ -86,6 +86,7 @@ def run_backtest(frame: pd.DataFrame, initial_equity: float = 10000,
     trades, equity_curve = [], []
     position = None
     daily_blocked = False
+    current_day = pd.Timestamp(data.iloc[60].timestamp).date()
 
     # Spread is a full quoted spread; each side pays half-spread plus
     # per-side slippage and commission. This is a transparent approximation.
@@ -142,9 +143,6 @@ def run_backtest(frame: pd.DataFrame, initial_equity: float = 10000,
     for i in range(60, len(data) - 1):
         row = data.iloc[i]
         ts = pd.Timestamp(row.timestamp)
-        if i > 60 and ts.date() != pd.Timestamp(data.iloc[i - 1].timestamp).date():
-            day_start, daily_blocked = equity, False
-
         process_exit(row, ts)
 
         mark_equity = equity
@@ -153,6 +151,12 @@ def run_backtest(frame: pd.DataFrame, initial_equity: float = 10000,
             unrealized = (mark - position["entry"]) * position["side"] * position["units"]
             estimated_close_cost = (position["entry"] + mark) * position["units"] * cost_rate
             mark_equity += unrealized - estimated_close_cost
+
+        # Start a new daily-loss measurement from marked equity, including any
+        # still-open position, rather than from realized balance alone.
+        if ts.date() != current_day:
+            day_start, daily_blocked = mark_equity, False
+            current_day = ts.date()
 
         peak = max(peak, mark_equity)
         drawdown = (peak - mark_equity) / peak if peak else 0.0
@@ -222,7 +226,8 @@ def run_backtest(frame: pd.DataFrame, initial_equity: float = 10000,
         "net_pnl": float(equity - initial_equity),
         "trades": len(trades),
         "win_rate": len(wins) / len(trades) if trades else 0.0,
-        "profit_factor": gross_profit / gross_loss if gross_loss else (None if not gross_profit else None),
+        "profit_factor": gross_profit / gross_loss if gross_loss else None,
+        "profit_factor_status": "defined" if gross_loss else "undefined_no_gross_losses",
         "expectancy_per_trade": float(np.mean(pnls)) if pnls else 0.0,
         "expectancy_r": float(np.mean(r_values)) if r_values else 0.0,
         "average_win": float(np.mean(wins)) if wins else 0.0,
