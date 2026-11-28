@@ -1,0 +1,40 @@
+import numpy as np
+import pandas as pd
+import pytest
+from fais.market_data import validate_ohlcv, MarketDataError
+from fais.features import build_features, FEATURE_COLUMNS
+from fais.risk import size_position
+from fais.model import train_chronological
+
+def sample(n=500):
+    rng=np.random.default_rng(9); close=1.1+np.cumsum(rng.normal(0,.0005,n))
+    op=np.r_[close[0],close[:-1]]
+    return pd.DataFrame({"timestamp":pd.date_range("2024-01-01",periods=n,freq="h",tz="UTC"),
+      "open":op,"high":np.maximum(op,close)+.0002,"low":np.minimum(op,close)-.0002,
+      "close":close,"volume":1})
+
+def test_validate_sorts_and_deduplicates():
+    x=sample().iloc[::-1]
+    y=validate_ohlcv(x)
+    assert y.timestamp.is_monotonic_increasing
+    assert y.timestamp.is_unique
+
+def test_validate_rejects_bad_ohlc():
+    x=sample(); x.loc[0,"high"]=0.1
+    with pytest.raises(MarketDataError): validate_ohlcv(x)
+
+def test_features_are_finite_after_warmup():
+    f=build_features(sample())
+    assert set(FEATURE_COLUMNS).issubset(f.columns)
+    assert f.iloc[100][FEATURE_COLUMNS].notna().all()
+
+def test_risk_blocks_daily_loss_and_caps_size():
+    assert not size_position(10000,1.1,1.09,daily_loss_fraction=.02).allowed
+    decision=size_position(10000,1.1,1.09)
+    assert decision.allowed and decision.risk_amount==50
+    assert decision.units==pytest.approx(5000)
+
+def test_chronological_model_split():
+    result=train_chronological(sample())
+    assert result.metrics["test_start_index"] > 0
+    assert result.metrics["test_rows"] >= 20

@@ -1,24 +1,41 @@
 # FAIS — Forex Autonomous Intelligence System
 
-FAIS is a research-first Forex intelligence sandbox with an interactive browser dashboard, technical indicator analysis, market regime detection, and a baseline historical backtest.
+FAIS is a research-first Forex intelligence platform with a responsive dashboard, OHLCV data adapters, causal technical features, local machine-learning training, transparent backtesting, risk gates and a SQLite paper-signal journal.
 
 ## Live demo
-The dashboard is served at the root URL. It uses a deterministic, generated EUR/USD-style hourly series. It is **not connected to a live market feed** and **cannot place broker orders**.
+The hosted dashboard is served at the root URL. Unless you configure Twelve Data or upload your own CSV, it uses deterministic synthetic demonstration data. The dashboard identifies the active data source. Synthetic prices are not market quotes.
+
+## Features
+- FastAPI REST API and responsive dashboard.
+- Optional Twelve Data hourly EUR/USD feed via `TWELVE_DATA_API_KEY`.
+- Local CSV ingestion with OHLC validation.
+- EMA, RSI, MACD, ATR, Bollinger width, return and volatility features.
+- Scikit-learn Random Forest training with a chronological holdout.
+- Baseline backtest with next-bar-open entries, spread/slippage and conservative stop-first handling.
+- Position sizing and daily loss / open-position risk gates.
+- SQLite research signal journal.
+- Pytest and GitHub Actions CI.
 
 ## Run locally
-```bash
-python -m venv .venv
-source .venv/bin/activate
+```powershell
+py -3.12 -m venv .venv
+.venv\\Scripts\\Activate.ps1
 pip install -r requirements.txt
-uvicorn main:app --reload
+uvicorn fais.api:app --reload
 ```
-Open http://127.0.0.1:8000.
+Open `http://127.0.0.1:8000`.
 
-## Endpoints
-- `GET /` interactive dashboard
-- `GET /health` service health and execution safety status
-- `GET /v1/demo/analyze` analysis of synthetic OHLCV data
-- `GET /v1/demo/backtest` baseline simulation
+## API
+- `GET /health` service status and live-execution flag
+- `GET /v1/market` current data source and latest bar
+- `GET /v1/analyze` technical signal and features
+- `GET /v1/backtest` baseline simulation metrics
+- `POST /v1/model/train` train/save local Random Forest
+- `GET /v1/signals` recent paper signal journal
+- `GET /v1/safety` configured risk caps and execution status
 
-## Safety and limitations
-Research/paper mode only. No real-time prices, broker credentials, account access, or order routing. Backtest figures are illustrative, depend on simplified fill assumptions, and do not predict future performance. This is not financial advice. Do not use these outputs as the sole basis for financial decisions.
+## Configure real market data
+Set `TWELVE_DATA_API_KEY` in your hosting provider's environment settings. Never commit the key. The free/demo fallback remains synthetic when no key is configured. Provider quotas, licensing and delayed/realtime status depend on your Twelve Data plan.
+
+## Quality and limitations
+This is not an autonomous trading bot and does not submit broker orders. The current backtest is a transparent baseline, not an institutional-grade simulator. It does not yet model financing/swap, variable spreads, liquidity, partial fills, gaps, or full portfolio correlations. Model metrics are diagnostics only. Use demo accounts and independent validation; past performance does not predict future results. Not financial advice.
