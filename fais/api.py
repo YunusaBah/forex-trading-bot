@@ -8,11 +8,11 @@ from .config import settings
 from .market_data import TwelveDataProvider, OandaClient, load_csv
 from .features import build_features
 from .model import train_chronological, save_model, load_model, walk_forward_validate
-from .backtest import run_backtest
+from .backtest import run_backtest, compare_strategies
 from .paper import PaperJournal
 from .portfolio import correlation_report, assess_portfolio_risk
 
-app = FastAPI(title="FAIS Forex Intelligence API", version="0.3.0",
+app = FastAPI(title="FAIS Forex Intelligence API", version="0.4.0",
     description="Research and paper-analysis tools. Broker execution is intentionally not exposed.")
 journal = PaperJournal(settings.database_path, settings.database_url)
 SUPPORTED = {"EUR/USD", "GBP/USD", "XAU/USD"}
@@ -40,7 +40,7 @@ def _get_data_uncached(symbol: str = "EUR/USD"):
     if settings.twelve_data_api_key:
         return TwelveDataProvider(settings.twelve_data_api_key).fetch(symbol=symbol), "Twelve Data API"
     if settings.oanda_api_token:
-        return OandaClient(settings.oanda_api_token, settings.oanda_env).fetch(symbol=symbol), f"OANDA {settings.oanda_env} candle API"
+        return OandaClient(settings.oanda_api_token, settings.oanda_env).fetch(symbol=symbol), f"OANDA {settings.oanda_env} read-only candles"
     import numpy as np
     seed = int(hashlib.sha256(symbol.encode()).hexdigest()[:8], 16)
     rng = np.random.default_rng(seed)
@@ -63,7 +63,7 @@ _DATA_CACHE: dict[str, tuple[float, pd.DataFrame, str]] = {}
 _DATA_CACHE_TTL_SECONDS = 60
 
 def get_data(symbol: str = "EUR/USD"):
-    """Cache provider/synthetic candles briefly to limit duplicate API calls."""
+    """Cache provider/demo candles briefly to limit duplicate provider calls."""
     symbol = canonical_symbol(symbol)
     now = time.monotonic()
     cached = _DATA_CACHE.get(symbol)
@@ -80,7 +80,7 @@ def dashboard():
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "version": "0.3.0", "mode": "research_paper",
+    return {"status": "ok", "version": "0.4.0", "mode": "research_paper",
         "storage_backend": "postgresql" if settings.database_url else "sqlite_local_or_ephemeral",
         "live_trading_enabled": False, "broker_connected": False}
 
@@ -90,7 +90,11 @@ def market(symbol: str = "EUR/USD"):
     try:
         frame, source = get_data(symbol)
         last = frame.iloc[-1]
-        return {"symbol": symbol, "source": source, "bars": len(frame),
+        latest_time = pd.Timestamp(last.timestamp)
+        age_seconds = max(0.0, (pd.Timestamp.now(tz="UTC") - latest_time).total_seconds())
+        return {"symbol": symbol, "source": source, "synthetic": source.startswith("synthetic"),
+            "bars": len(frame), "latest_bar_age_seconds": age_seconds,
+            "latest_bar_stale_over_3h": age_seconds > 3 * 60 * 60,
             "latest": {k: str(v) if k == "timestamp" else float(v) for k, v in last.items()},
             "history": [float(v) for v in frame.close.tail(180)]}
     except HTTPException:
@@ -121,18 +125,41 @@ def analyze(symbol: str = "EUR/USD"):
         raise HTTPException(502, "Analysis failed; verify market data and storage configuration.") from exc
 
 @app.get("/v1/backtest")
-def backtest(symbol: str = "EUR/USD"):
+def backtest(symbol: str = "EUR/USD",
+             strategy: str = Query("trend_following", pattern="^(trend_following|mean_reversion)$"),
+             spread_bps: float = Query(1.5, ge=0, le=100),
+             slippage_bps: float = Query(0.5, ge=0, le=100),
+             commission_bps: float = Query(0.2, ge=0, le=100)):
     symbol = canonical_symbol(symbol)
     try:
         frame, source = get_data(symbol)
-        result = run_backtest(frame)
-        result["symbol"] = symbol
-        result["data_source"] = source
+        result = run_backtest(frame, strategy=strategy, spread_bps=spread_bps,
+                              slippage_bps=slippage_bps, commission_bps=commission_bps)
+        result["symbol"], result["data_source"] = symbol, source
+        result["synthetic_data_warning"] = source.startswith("synthetic")
         return result
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(400, "Backtest could not run; verify the selected dataset.") from exc
+        raise HTTPException(400, "Backtest could not run; verify the selected dataset and parameters.") from exc
+
+@app.get("/v1/backtest/compare")
+def backtest_compare(symbol: str = "EUR/USD",
+                     spread_bps: float = Query(1.5, ge=0, le=100),
+                     slippage_bps: float = Query(0.5, ge=0, le=100),
+                     commission_bps: float = Query(0.2, ge=0, le=100)):
+    symbol = canonical_symbol(symbol)
+    try:
+        frame, source = get_data(symbol)
+        result = compare_strategies(frame, spread_bps=spread_bps,
+            slippage_bps=slippage_bps, commission_bps=commission_bps)
+        result["symbol"], result["data_source"] = symbol, source
+        result["synthetic_data_warning"] = source.startswith("synthetic")
+        return result
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(400, "Strategy comparison failed; verify the selected dataset and parameters.") from exc
 
 @app.post("/v1/model/train")
 def train_model(symbol: str = "EUR/USD"):
@@ -210,26 +237,24 @@ def safety():
 def portfolio_correlation():
     """Return cross-instrument return correlations as a research diagnostic."""
     try:
-        series = {}
-        sources = {}
+        series, sources = {}, {}
         for symbol in sorted(SUPPORTED):
             frame, source = get_data(symbol)
             clean = frame[["timestamp", "close"]].copy()
             clean["timestamp"] = pd.to_datetime(clean["timestamp"], utc=True)
             clean = clean.sort_values("timestamp").drop_duplicates("timestamp")
-            returns = clean.set_index("timestamp")["close"].pct_change().rename(symbol)
-            series[symbol] = returns
+            series[symbol] = clean.set_index("timestamp")["close"].pct_change().rename(symbol)
             sources[symbol] = source
         result = correlation_report(pd.concat(series.values(), axis=1))
         result["data_sources"] = sources
-        result["warning"] = "Correlation is historical and unstable; it is not a substitute for portfolio stress testing or instrument-specific sizing."
+        result["warning"] = "Correlation is historical and unstable; it is not a substitute for portfolio stress testing. Synthetic inputs are not market evidence."
         return result
     except Exception as exc:
         raise HTTPException(502, "Portfolio correlation could not be calculated from the available datasets.") from exc
 
 @app.post("/v1/portfolio/risk-check")
 def portfolio_risk_check(payload: dict):
-    """Evaluate an existing portfolio plus proposed trade; never sends broker orders."""
+    """Evaluate existing positions and proposed exposure; never sends broker orders."""
     try:
         return assess_portfolio_risk(payload)
     except (TypeError, ValueError) as exc:
