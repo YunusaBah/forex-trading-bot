@@ -153,7 +153,7 @@ def train_model(symbol: str = "EUR/USD"):
 @app.get("/v1/model/predict")
 def predict_model(symbol: str = "EUR/USD"):
     symbol = canonical_symbol(symbol)
-    path = Path(settings.data_dir) / f"model_{symbol_key(symbol)}.joblib"
+    path = Path(settings.model_dir) / f"model_{symbol_key(symbol)}.joblib"
     if not path.exists():
         raise HTTPException(409, "Train this symbol's local model first using POST /v1/model/train")
     try:
