@@ -1,7 +1,9 @@
 from datetime import date
+from subprocess import CompletedProcess
 import pandas as pd
 import pytest
 
+import scripts.collect_dukascopy_history as collector
 from scripts.collect_dukascopy_history import date_chunks, normalize_csv, quality_report, years_before
 
 
@@ -48,3 +50,29 @@ def test_quality_report_reports_range_and_gaps():
 def test_years_before_uses_requested_year_count():
     assert years_before(date(2026, 11, 28), 3) == date(2023, 11, 28)
     assert years_before(date(2024, 2, 29), 10) == date(2014, 2, 28)
+
+
+def test_windows_cli_uses_npx_cmd_through_shell(monkeypatch, tmp_path):
+    calls = {}
+    monkeypatch.setattr(collector.os, "name", "nt")
+    monkeypatch.setattr(collector.shutil, "which", lambda name: r"C:\Program Files\nodejs\npx.cmd")
+    
+    def fake_run(command, **kwargs):
+        calls["command"] = command
+        calls.update(kwargs)
+        return CompletedProcess(command, 0)
+
+    monkeypatch.setattr(collector.subprocess, "run", fake_run)
+    result = collector.run_cli(["npx", "--yes", "dukascopy-node@1.51.1", "-i", "eurusd"], tmp_path)
+
+    assert result.returncode == 0
+    assert calls["shell"] is True
+    assert "npx.cmd" in calls["command"]
+    assert calls["cwd"] == tmp_path
+
+
+def test_windows_cli_reports_missing_npx_cmd(monkeypatch, tmp_path):
+    monkeypatch.setattr(collector.os, "name", "nt")
+    monkeypatch.setattr(collector.shutil, "which", lambda name: None)
+    with pytest.raises(RuntimeError, match="npx.cmd"):
+        collector.run_cli(["npx", "--yes"], tmp_path)

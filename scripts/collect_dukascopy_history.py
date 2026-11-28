@@ -8,7 +8,9 @@ from __future__ import annotations
 import argparse
 from datetime import date, datetime, timezone
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -86,6 +88,29 @@ def quality_report(frame: pd.DataFrame, timeframe: str) -> dict:
     }
 
 
+def run_cli(command: list[str], cwd: Path) -> subprocess.CompletedProcess:
+    """Run the Dukascopy CLI on Windows and POSIX.
+
+    On Windows, npx is installed as npx.cmd. CreateProcess cannot launch that
+    command shim as a normal executable, so invoke it through the command shell.
+    """
+    if os.name == "nt":
+        npx_cmd = shutil.which("npx.cmd")
+        if not npx_cmd:
+            raise RuntimeError(
+                "Could not find npx.cmd. Install Node.js/npm and ensure "
+                r"C:\Program Files\nodejs is on PATH, then reopen PowerShell."
+            )
+        windows_command = [npx_cmd, *command[1:]]
+        return subprocess.run(
+            subprocess.list2cmdline(windows_command),
+            cwd=cwd,
+            check=False,
+            shell=True,
+        )
+    return subprocess.run(command, cwd=cwd, check=False)
+
+
 def run_download(symbol: str, timeframe: str, start: date, end: date,
                  output_root: Path, batch_size: int, batch_pause_ms: int) -> Path | None:
     partition = output_root / "raw" / symbol / timeframe / f"{start}_{end}"
@@ -105,7 +130,7 @@ def run_download(symbol: str, timeframe: str, start: date, end: date,
         "--retries", "3", "--rate-limit-retries", "3", "--cache",
     ]
     print(f"[DOWNLOAD] {' '.join(command)}")
-    completed = subprocess.run(command, cwd=workdir, check=False)
+    completed = run_cli(command, workdir)
     download_dir = workdir / "download"
     candidates = sorted(download_dir.glob("*.csv")) if download_dir.exists() else []
     if completed.returncode != 0:
