@@ -53,6 +53,7 @@ A read-only MT5 adapter is available for a local Windows run alongside the deskt
 - GET /v1/market?symbol=EUR/USD — latest bar, source and data freshness.
 - GET /v1/mt5/status — local MT5 demo terminal status (Windows only).
 - GET /v1/mt5/market?symbol=EURUSD&timeframe=H1 — completed demo candles and quote.
+- GET /v1/mt5/export?symbol=EURUSD&timeframe=H1&count=5000 — download completed MT5 demo candles as CSV for local research.
 - GET /v1/mt5/analyze?symbol=EURUSD — technical observation logged from completed demo candles.
 - GET /v1/analyze?symbol=EUR/USD — transparent technical baseline signal.
 - GET /v1/backtest?symbol=EUR/USD&strategy=trend_following — ATR-bracketed simulation (also supports mean_reversion).

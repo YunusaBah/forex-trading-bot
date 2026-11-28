@@ -3,7 +3,7 @@ import hashlib
 import time
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from .config import settings
 from .market_data import TwelveDataProvider, OandaClient, load_csv
 from .features import build_features
@@ -290,6 +290,33 @@ def mt5_market(symbol: str = "EURUSD",
         )
         result.update(freshness)
         return result
+    except MT5DemoRequired as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except MT5Unavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/v1/mt5/export")
+def mt5_export(symbol: str = "EURUSD",
+               timeframe: str = Query("H1", pattern="^(M5|M15|M30|H1|H4|D1)$"),
+               count: int = Query(5000, ge=100, le=10000)):
+    """Download completed MT5 demo candles as CSV for local research/training."""
+    try:
+        result = MT5ReadOnlyAdapter().market(symbol.upper(), timeframe, count)
+        candles = result["candles"]
+        csv_data = candles.to_csv(index=False, date_format="%Y-%m-%dT%H:%M:%S%z")
+        filename = f"fais_{symbol.upper()}_{timeframe}_{len(candles)}_bars.csv"
+        return Response(
+            content=csv_data, media_type="text/csv",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "X-FAIS-Demo-Account": "true",
+                "X-FAIS-Execution": "disabled",
+                "X-FAIS-Bars": str(len(candles)),
+            },
+        )
     except MT5DemoRequired as exc:
         raise HTTPException(403, str(exc)) from exc
     except MT5Unavailable as exc:
