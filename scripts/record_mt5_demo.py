@@ -46,6 +46,14 @@ def main() -> int:
         print(f"[CONNECTED] {account.company} / {account.server} — DEMO only")
         print("[RECORDING] Ctrl+C to stop. Only completed candles are appended.")
         last_seen: dict[tuple[str, str], int] = {}
+        # Resume without appending the most recent bar a second time after restart.
+        for symbol in symbols:
+            for tf in frames:
+                existing_path = args.output / f"{symbol.lower()}_{tf.lower()}_mt5_demo.csv"
+                if existing_path.exists():
+                    tail = pd.read_csv(existing_path, usecols=["timestamp"]).tail(1)
+                    if not tail.empty:
+                        last_seen[(symbol, tf)] = int(pd.Timestamp(tail.iloc[0, 0]).timestamp())
         while True:
             for symbol in symbols:
                 if not mt5.symbol_select(symbol, True):
