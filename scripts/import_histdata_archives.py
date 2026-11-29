@@ -87,7 +87,7 @@ def main() -> int:
     parser.add_argument("--output", type=Path, default=Path("data/historical/histdata"))
     parser.add_argument("--timeframes", default="M1,M5,M15,M30,H1,H4,D1")
     args = parser.parse_args()
-    paths = sorted(args.input.rglob("*.zip"))
+    paths = sorted(p for p in args.input.rglob("*.zip")\n                   if args.symbol.lower() in p.name.lower()\n                   or args.symbol.lower() in str(p.parent).lower())
     if not paths:
         raise SystemExit(f"No .zip archives found under {args.input}")
     m1 = normalize_m1(paths)
