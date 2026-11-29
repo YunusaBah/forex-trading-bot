@@ -1,0 +1,46 @@
+name: FAIS Pattern Intelligence Research
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/pattern-intelligence-mtf-v1]
+
+permissions:
+  contents: read
+
+jobs:
+  pattern-research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -e ".[dev,historical-data]"
+      - name: Run unit tests
+        run: pytest
+      - name: Determine ten-year window
+        id: dates
+        shell: bash
+        run: |
+          END="$(date -u +%F)"
+          START="$(date -u -d "$END -10 years" +%F)"
+          echo "start=$START" >> "$GITHUB_OUTPUT"
+          echo "end=$END" >> "$GITHUB_OUTPUT"
+      - name: Download historical EURUSD M1
+        run: python scripts/download_histdata.py --symbols EURUSD --start "${{ steps.dates.outputs.start }}" --end "${{ steps.dates.outputs.end }}" --workers 2
+      - name: Import all required timeframes
+        run: python scripts/import_histdata_archives.py --symbol EURUSD --timeframes M1,M5,M15,H1,H4,D1
+      - name: Run causal pattern discovery
+        run: python scripts/research_pattern_intelligence.py
+      - name: Upload pattern research
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fais-pattern-intelligence-${{ github.run_number }}
+          path: reports/pattern_intelligence/
+          if-no-files-found: warn
+          retention-days: 30
