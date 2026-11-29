@@ -77,6 +77,8 @@ def discover_patterns(
     events: list[dict] = []
     confirmed_highs: list[tuple[int, float]] = []
     confirmed_lows: list[tuple[int, float]] = []
+    active_tops: list[dict] = []
+    active_bottoms: list[dict] = []
     for i in range(len(data)):
         pivot_idx = i - pivot_right
         if pivot_idx >= pivot_left and bool(ph.iloc[pivot_idx]):
@@ -86,9 +88,8 @@ def discover_patterns(
                 tol = float(atr.iloc[i]) * level_tolerance_atr
                 if abs(a[1] - b[1]) <= tol and b[0] - a[0] >= pivot_right + 1:
                     neckline = float(data.low.iloc[a[0]+1:b[0]].min())
-                    if data.close.iloc[i] < neckline:
-                        events.append(_event(data, i, tf, "double_top_neckline_break", "BEARISH", neckline,
-                                             {"peak_1": a[1], "peak_2": b[1]}))
+                    active_tops.append({"neckline": neckline, "peak": max(a[1], b[1]),
+                                        "peak_1": a[1], "peak_2": b[1], "created": i})
         if pivot_idx >= pivot_left and bool(pl.iloc[pivot_idx]):
             confirmed_lows.append((pivot_idx, float(data.low.iloc[pivot_idx])))
             if len(confirmed_lows) >= 2 and pd.notna(atr.iloc[i]):
@@ -96,9 +97,38 @@ def discover_patterns(
                 tol = float(atr.iloc[i]) * level_tolerance_atr
                 if abs(a[1] - b[1]) <= tol and b[0] - a[0] >= pivot_right + 1:
                     neckline = float(data.high.iloc[a[0]+1:b[0]].max())
-                    if data.close.iloc[i] > neckline:
-                        events.append(_event(data, i, tf, "double_bottom_neckline_break", "BULLISH", neckline,
-                                             {"trough_1": a[1], "trough_2": b[1]}))
+                    active_bottoms.append({"neckline": neckline, "trough": min(a[1], b[1]),
+                                           "trough_1": a[1], "trough_2": b[1], "created": i})
+
+        # A double-top/bottom is only confirmed on a later neckline close-break.
+        # Keep candidates active after the second pivot becomes knowable.
+        remaining_tops = []
+        for candidate in active_tops:
+            if i <= candidate["created"]:
+                remaining_tops.append(candidate)
+            elif data.close.iloc[i] > candidate["peak"] + (float(atr.iloc[i]) * level_tolerance_atr if pd.notna(atr.iloc[i]) else 0):
+                continue
+            elif data.close.iloc[i] < candidate["neckline"]:
+                events.append(_event(data, i, tf, "double_top_neckline_break", "BEARISH",
+                                     candidate["neckline"],
+                                     {"peak_1": candidate["peak_1"], "peak_2": candidate["peak_2"]}))
+            else:
+                remaining_tops.append(candidate)
+        active_tops = remaining_tops
+
+        remaining_bottoms = []
+        for candidate in active_bottoms:
+            if i <= candidate["created"]:
+                remaining_bottoms.append(candidate)
+            elif data.close.iloc[i] < candidate["trough"] - (float(atr.iloc[i]) * level_tolerance_atr if pd.notna(atr.iloc[i]) else 0):
+                continue
+            elif data.close.iloc[i] > candidate["neckline"]:
+                events.append(_event(data, i, tf, "double_bottom_neckline_break", "BULLISH",
+                                     candidate["neckline"],
+                                     {"trough_1": candidate["trough_1"], "trough_2": candidate["trough_2"]}))
+            else:
+                remaining_bottoms.append(candidate)
+        active_bottoms = remaining_bottoms
 
         if i >= breakout_lookback and pd.notna(atr.iloc[i]):
             prior_high = float(data.high.iloc[i-breakout_lookback:i].max())
