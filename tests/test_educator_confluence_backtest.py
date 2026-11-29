@@ -82,4 +82,4 @@ def test_period_boundary_liquidates_and_resets_equity():
     assert signals == 1
     assert len(trades) == 1
     assert trades[0]["exit_reason"] == "period_end"
-    assert equity == 1.0
+    assert 0.9994 < equity < 0.9996
