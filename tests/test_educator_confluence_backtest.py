@@ -21,7 +21,7 @@ def bars(n=65):
 
 
 def buy_signal(context, index, **kwargs):
-    return {"eligible": True, "side": 1, "atr": 0.0010}
+    return {"eligible": True, "side": 1, "atr": 0.0010} if index == 59 else {"eligible": False}
 
 
 def test_long_stop_and_target_collision_assumes_stop_first():
