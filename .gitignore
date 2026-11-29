@@ -10,4 +10,7 @@ venv/
 data/*.sqlite3
 data/*.joblib
 data/*.csv
+data/incoming/
+data/historical/
+data/live/
 !data/README.md
