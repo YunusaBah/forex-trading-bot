@@ -21,6 +21,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8,<9", "httpx>=0.27,<1"]
 mt5 = ["MetaTrader5>=5.0.45; platform_system == 'Windows'"]
+historical-data = ["histdata-fetcher"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
