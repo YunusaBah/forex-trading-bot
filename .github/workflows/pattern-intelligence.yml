@@ -4,6 +4,13 @@ on:
   workflow_dispatch:
   push:
     branches: [feature/pattern-intelligence-mtf-v1]
+  pull_request:
+    branches: [main]
+    paths:
+      - "fais/pattern_intelligence.py"
+      - "scripts/research_pattern_intelligence.py"
+      - "tests/test_pattern_intelligence.py"
+      - ".github/workflows/pattern-intelligence.yml"
 
 permissions:
   contents: read
