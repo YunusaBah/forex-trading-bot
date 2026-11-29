@@ -8,9 +8,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import pandas as pd
+
+# Direct script execution sets sys.path[0] to scripts/, so add repo root
+# explicitly to make the scripts namespace import reliable on GitHub runners.
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.backtest_educator_confluence import load_data, simulate, summarize
 from fais.educator_confluence import build_educator_context
