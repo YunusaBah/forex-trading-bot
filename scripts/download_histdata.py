@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import argparse
 import csv
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timezone
 import io
 import json
 import logging
@@ -102,7 +102,7 @@ def main() -> int:
         symbol_dir.mkdir(parents=True, exist_ok=True)
         symbol_summary = {"completed_years": [], "failed_years": [], "rows": 0}
         for start, end in period_ranges(args.start, args.end):
-            target = symbol_dir / f"{symbol}_{start.year}_M1.zip"
+            target = symbol_dir / f"{symbol}_{start:%Y%m%d}_{end:%Y%m%d}_M1.zip"
             if target.exists() and target.stat().st_size > 100:
                 LOG.info("[%s %s] already downloaded; skipping", symbol, start.year)
                 symbol_summary["completed_years"].append(start.year)
@@ -138,7 +138,7 @@ def main() -> int:
         summary["symbols"][symbol] = symbol_summary
 
     summary["total_rows"] = total
-    summary["generated_at_utc"] = datetime.utcnow().isoformat(timespec="seconds") + "Z"
+    summary["generated_at_utc"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     manifest_path = args.output / "download_manifest.json"
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
