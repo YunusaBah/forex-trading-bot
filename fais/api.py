@@ -33,12 +33,18 @@ def symbol_key(symbol: str) -> str:
 def _get_data_uncached(symbol: str = "EUR/USD"):
     symbol = canonical_symbol(symbol)
     key = symbol_key(symbol)
-    candidates = [Path(settings.data_dir) / f"market_{key}.csv"]
+    historical = Path(settings.data_dir) / "historical" / "histdata" / f"{key.lower()}_h1_histdata.csv"
+    live_demo = Path(settings.data_dir) / "live" / "mt5_demo" / f"{key.lower()}_h1_mt5_demo.csv"
+    candidates = [
+        (historical, "HistData.com historical bid candles"),
+        (live_demo, "MetaQuotes-Demo recorded completed candles"),
+        (Path(settings.data_dir) / f"market_{key}.csv", "user-provided CSV"),
+    ]
     if symbol == "EUR/USD":
-        candidates.append(Path(settings.data_dir) / "market.csv")
-    for csv in candidates:
+        candidates.append((Path(settings.data_dir) / "market.csv", "user-provided CSV"))
+    for csv, label in candidates:
         if csv.exists():
-            return load_csv(csv), f"user-provided CSV ({csv.name})"
+            return load_csv(csv), f"{label} ({csv.name})"
     if settings.twelve_data_api_key:
         return TwelveDataProvider(settings.twelve_data_api_key).fetch(symbol=symbol), "Twelve Data API"
     if settings.oanda_api_token:
@@ -168,6 +174,12 @@ def train_model(symbol: str = "EUR/USD"):
     symbol = canonical_symbol(symbol)
     try:
         frame, source = get_data(symbol)
+        if source.startswith("synthetic"):
+            raise HTTPException(
+                409,
+                "Training blocked: FAIS is using synthetic demonstration data. "
+                "Import a real historical dataset or configure a live market-data provider first."
+            )
         result = train_chronological(frame)
         Path(settings.model_dir).mkdir(parents=True, exist_ok=True)
         save_model(result, str(Path(settings.model_dir) / f"model_{symbol_key(symbol)}.joblib"))
