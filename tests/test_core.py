@@ -57,6 +57,9 @@ def test_model_training_and_prediction_share_model_directory(monkeypatch, tmp_pa
     monkeypatch.setattr(api_module, "settings", SimpleNamespace(
         model_dir=str(tmp_path / "models"), data_dir=str(tmp_path / "data"),
         twelve_data_api_key=None, oanda_api_token=None, oanda_env="practice"))
+    # This unit test exercises persistence/prediction plumbing with an explicit
+    # non-synthetic fixture; synthetic fallback is intentionally blocked in production.
+    monkeypatch.setattr(api_module, "get_data", lambda symbol: (sample(), "test fixture: supplied OHLCV"))
     train_model, predict_model = api_module.train_model, api_module.predict_model
     train_result = train_model("EUR/USD")
     assert train_result["status"] == "trained"
