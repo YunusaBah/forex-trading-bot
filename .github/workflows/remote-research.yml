@@ -1,0 +1,71 @@
+name: FAIS Remote Research Diagnostics
+
+on:
+  workflow_dispatch:
+    inputs:
+      start_date:
+        description: HistData start date (YYYY-MM-DD; default 10 years ago)
+        required: false
+        type: string
+      end_date:
+        description: HistData end date (YYYY-MM-DD; default today UTC)
+        required: false
+        type: string
+      cost_scenarios:
+        description: Fixed round-trip cost sensitivity in pips
+        required: false
+        default: "0,0.5,1,1.5,2,2.5"
+        type: string
+  push:
+    branches:
+      - feature/remote-research-runner
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fais-remote-research-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  remote-research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install research dependencies
+        run: pip install -e ".[dev,historical-data]"
+      - name: Determine research window
+        id: dates
+        shell: bash
+        run: |
+          END="${{ inputs.end_date }}"
+          START="${{ inputs.start_date }}"
+          if [ -z "$END" ]; then END="$(date -u +%F)"; fi
+          if [ -z "$START" ]; then START="$(date -u -d "$END -10 years" +%F)"; fi
+          echo "start=$START" >> "$GITHUB_OUTPUT"
+          echo "end=$END" >> "$GITHUB_OUTPUT"
+          echo "Research period: $START through $END"
+      - name: Download EURUSD historical M1 data
+        run: |
+          python scripts/download_histdata.py --symbols EURUSD --start "${{ steps.dates.outputs.start }}" --end "${{ steps.dates.outputs.end }}" --workers 2
+      - name: Import and resample complete H1 bars
+        run: python scripts/import_histdata_archives.py --symbol EURUSD --timeframes H1
+      - name: Run frozen strategy cost sensitivity diagnostics
+        run: python scripts/run_remote_educator_diagnostics.py --costs "${{ inputs.cost_scenarios || '0,0.5,1,1.5,2,2.5' }}"
+      - name: Upload reports and trade-level diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fais-educator-diagnostics-${{ github.run_number }}
+          path: reports/remote_educator_diagnostics/
+          if-no-files-found: warn
+          retention-days: 30
