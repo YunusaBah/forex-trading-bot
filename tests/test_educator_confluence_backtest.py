@@ -1,6 +1,7 @@
 import argparse
 
 import pandas as pd
+import pytest
 
 from scripts.backtest_educator_confluence import resolve_intrabar_exit, simulate
 
@@ -53,7 +54,7 @@ def test_entry_candle_is_checked_for_stop():
     assert trades[0]["exit_reason"] == "stop_or_stop_gap"
     assert trades[0]["exit_time"] == str(frame.loc[60, "timestamp"])
     assert trades[0]["exit"] == 1.0985
-    assert trades[0]["net_pips"] == -16.5
+    assert trades[0]["net_pips"] == pytest.approx(-16.5, abs=1e-9)
     assert equity < 1.0
     assert drawdown > 0
 
