@@ -1,8 +1,8 @@
-"""Import HistData.com Generic ASCII M1 ZIP archives and resample to FAIS timeframes.
+"""Import HistData.com Generic ASCII M1 ZIP archives with bounded memory.
 
-HistData timestamps are documented as fixed EST (UTC-5) without DST changes.
-The importer therefore converts source timestamps to UTC by adding five hours.
-Use only Generic ASCII M1 ZIPs; do not mix providers in one dataset.
+Archives are processed in filename order. Only a one-day overlap is retained
+between archives so resampled UTC day/session buckets are not split at file
+boundaries. HistData timestamps are fixed EST (UTC-5), per provider docs.
 """
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ COLUMNS = ["timestamp", "open", "high", "low", "close", "volume"]
 
 
 def read_histdata_zip(path: Path) -> pd.DataFrame:
+    """Read and validate one archive only; never retain all ZIPs in memory."""
     rows = []
     with zipfile.ZipFile(path) as archive:
         members = [n for n in archive.namelist()
@@ -38,9 +39,7 @@ def read_histdata_zip(path: Path) -> pd.DataFrame:
     parsed = pd.to_datetime(frame["timestamp"].str.strip(),
                             format="%Y%m%d %H%M%S", errors="coerce")
     if parsed.isna().any():
-        bad = int(parsed.isna().sum())
-        raise ValueError(f"{path} contains {bad} invalid timestamps; expected YYYYMMDD HHMMSS.")
-    # HistData documents fixed EST (UTC-5) with no DST adjustment.
+        raise ValueError(f"{path} contains {int(parsed.isna().sum())} invalid timestamps; expected YYYYMMDD HHMMSS.")
     frame["timestamp"] = (parsed + pd.Timedelta(hours=5)).dt.tz_localize("UTC")
     for col in ("open", "high", "low", "close", "volume"):
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
@@ -52,10 +51,12 @@ def read_histdata_zip(path: Path) -> pd.DataFrame:
     if frame["high"].lt(prices.max(axis=1)).any() or frame["low"].gt(prices.min(axis=1)).any():
         raise ValueError(f"{path} contains invalid OHLC ranges.")
     frame["volume"] = frame["volume"].fillna(0.0)
-    return frame[COLUMNS]
+    return (frame[COLUMNS].sort_values("timestamp")
+            .drop_duplicates("timestamp").reset_index(drop=True))
 
 
 def normalize_m1(paths: list[Path]) -> pd.DataFrame:
+    """Small-data helper retained for tests and diagnostics; not used by main."""
     if not paths:
         raise ValueError("No HistData ZIP files found.")
     frames = [read_histdata_zip(p) for p in sorted(paths)]
@@ -71,13 +72,20 @@ def normalize_m1(paths: list[Path]) -> pd.DataFrame:
 def resample(frame: pd.DataFrame, timeframe: str) -> pd.DataFrame:
     if timeframe == "M1":
         return frame.copy()
-    rule = TIMEFRAMES[timeframe]
     indexed = frame.set_index("timestamp")
-    grouped = indexed.resample(rule, origin="start_day", label="left", closed="left")
+    grouped = indexed.resample(TIMEFRAMES[timeframe], origin="start_day",
+                               label="left", closed="left")
     out = grouped.agg(open=("open", "first"), high=("high", "max"),
                       low=("low", "min"), close=("close", "last"),
                       volume=("volume", "sum"), source_minutes=("close", "count"))
     return out.dropna(subset=["open", "high", "low", "close"]).reset_index()
+
+
+def append_csv(frame: pd.DataFrame, path: Path) -> None:
+    if frame.empty:
+        return
+    frame.to_csv(path, mode="a", header=not path.exists(), index=False,
+                 date_format="%Y-%m-%dT%H:%M:%S%z")
 
 
 def main() -> int:
@@ -86,51 +94,104 @@ def main() -> int:
     parser.add_argument("--input", type=Path, default=Path("data/incoming/histdata"))
     parser.add_argument("--output", type=Path, default=Path("data/historical/histdata"))
     parser.add_argument("--timeframes", default="M1,M5,M15,M30,H1,H4,D1")
+    parser.add_argument("--min-rows", type=int, default=60,
+                        help="Minimum valid M1 rows required before output is accepted.")
     args = parser.parse_args()
     paths = sorted(p for p in args.input.rglob("*.zip")
                    if args.symbol.lower() in p.name.lower()
                    or args.symbol.lower() in str(p.parent).lower())
     if not paths:
         raise SystemExit(f"No .zip archives found under {args.input}")
-    m1 = normalize_m1(paths)
     selected = [x.strip().upper() for x in args.timeframes.split(",") if x.strip()]
     if not selected or any(x not in TIMEFRAMES for x in selected):
         raise SystemExit(f"Timeframes must be: {', '.join(TIMEFRAMES)}")
     args.output.mkdir(parents=True, exist_ok=True)
+    targets = {tf: args.output / f"{args.symbol.lower()}_{tf.lower()}_histdata.csv"
+               for tf in selected}
+    # Do not silently append to stale/previously generated outputs.
+    for target in targets.values():
+        if target.exists():
+            target.unlink()
+
     manifest = {
-        "provider": "HistData.com",
-        "symbol": args.symbol,
-        "source_format": "Generic ASCII M1 ZIP",
-        "price_side": "bid",
+        "provider": "HistData.com", "symbol": args.symbol,
+        "source_format": "Generic ASCII M1 ZIP", "price_side": "bid",
         "source_timezone": "fixed EST (UTC-5), no DST adjustment",
         "utc_conversion": "source timestamp + 5 hours",
-        "requested_files": [str(p) for p in paths],
-        "source_zip_count": len(paths),
-        "duplicate_m1_rows_removed": int(m1.attrs.get("duplicate_rows_removed", 0)),
+        "requested_files": [str(p) for p in paths], "source_zip_count": len(paths),
+        "valid_m1_rows": 0, "duplicate_m1_rows_removed": 0,
         "timeframes": {},
         "limitations": [
             "HistData M1 bars are bid-side OHLC; historical ask spread is not included.",
-            "HistData volume is provider-specific and is not centralized FX exchange volume.",
-            "Fixed EST timestamps are shifted by +5 hours to UTC; do not apply daylight-saving conversion.",
-            "This is historical data, not a live quote feed or the user's MetaQuotes-Demo broker feed.",
+            "HistData volume is provider-specific, not centralized FX exchange volume.",
+            "Fixed EST timestamps are shifted by +5 hours to UTC; no DST adjustment is applied.",
+            "This is historical data, not a live quote feed or MetaQuotes-Demo broker feed.",
             "Resampled bars may be partial when source M1 minutes are missing; inspect source_minutes.",
-            "Review licensing/terms for the intended use and retain provider attribution."
+            "Review provider licensing/terms for intended use and retain attribution."
         ],
     }
-    for tf in selected:
-        out = resample(m1, tf)
-        target = args.output / f"{args.symbol.lower()}_{tf.lower()}_histdata.csv"
-        out.to_csv(target, index=False, date_format="%Y-%m-%dT%H:%M:%S%z")
+
+    carry = pd.DataFrame(columns=COLUMNS)
+    first_ts = last_ts = None
+    for index, path in enumerate(paths, start=1):
+        current = read_histdata_zip(path)
+        if current.empty:
+            continue
+        manifest["valid_m1_rows"] += len(current)
+        if first_ts is None:
+            first_ts = current["timestamp"].min()
+        # Merge only the retained trailing UTC day with this archive.
+        combined = pd.concat([carry, current], ignore_index=True)
+        before = len(combined)
+        combined = (combined.sort_values("timestamp")
+                    .drop_duplicates("timestamp").reset_index(drop=True))
+        manifest["duplicate_m1_rows_removed"] += before - len(combined)
+        if index < len(paths):
+            # Hold the newest UTC day so H4/D1 buckets can finish in the next file.
+            cutoff = combined["timestamp"].max().floor("D")
+            ready = combined[combined["timestamp"] < cutoff]
+            carry = combined[combined["timestamp"] >= cutoff].copy()
+        else:
+            ready, carry = combined, combined.iloc[0:0].copy()
+        if not ready.empty:
+            for tf in selected:
+                if tf == "M1":
+                    output = ready
+                else:
+                    output = resample(ready, tf)
+                    duration = pd.Timedelta(TIMEFRAMES[tf])
+                    # Exclude the bucket intersecting the retained tail.
+                    if not carry.empty:
+                        boundary = carry["timestamp"].min()
+                        output = output[output["timestamp"] + duration <= boundary]
+                append_csv(output, targets[tf])
+        last_ts = current["timestamp"].max()
+        print(f"[{index}/{len(paths)}] processed {path.name} ({len(current):,} valid rows)")
+
+    if not carry.empty:
+        for tf in selected:
+            append_csv(resample(carry, tf), targets[tf])
+    if manifest["valid_m1_rows"] < args.min_rows:
+        for target in targets.values():
+            target.unlink(missing_ok=True)
+        raise SystemExit(f"Only {manifest['valid_m1_rows']} valid M1 rows; minimum is {args.min_rows}.")
+    for tf, target in targets.items():
+        if not target.exists():
+            raise RuntimeError(f"No output generated for {tf}.")
+        # Read only the timestamp column to keep final audit memory small.
+        stamps = pd.read_csv(target, usecols=["timestamp"])["timestamp"]
+        source_minutes = (pd.read_csv(target, usecols=["source_minutes"])["source_minutes"]
+                          if tf != "M1" else None)
         manifest["timeframes"][tf] = {
-            "status": "imported", "file": str(target), "bars": int(len(out)),
-            "first_timestamp_utc": out["timestamp"].iloc[0].isoformat() if len(out) else None,
-            "last_timestamp_utc": out["timestamp"].iloc[-1].isoformat() if len(out) else None,
-            "minimum_source_minutes": int(out["source_minutes"].min()) if "source_minutes" in out and len(out) else (1 if len(out) else 0),
-            "maximum_source_minutes": int(out["source_minutes"].max()) if "source_minutes" in out and len(out) else (1 if len(out) else 0),
+            "status": "imported", "file": str(target), "bars": int(len(stamps)),
+            "first_timestamp_utc": str(stamps.iloc[0]) if len(stamps) else None,
+            "last_timestamp_utc": str(stamps.iloc[-1]) if len(stamps) else None,
+            "minimum_source_minutes": int(source_minutes.min()) if source_minutes is not None and len(source_minutes) else (1 if len(stamps) else 0),
+            "maximum_source_minutes": int(source_minutes.max()) if source_minutes is not None and len(source_minutes) else (1 if len(stamps) else 0),
         }
-        print(f"[SAVED] {target} — {len(out):,} bars")
-    manifest_path = args.output / f"{args.symbol.lower()}_histdata_manifest.json"
+        print(f"[SAVED] {target} — {len(stamps):,} bars")
     manifest["generated_at_utc"] = datetime.now(timezone.utc).isoformat()
+    manifest_path = args.output / f"{args.symbol.lower()}_histdata_manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     print(f"[MANIFEST] {manifest_path}")
     return 0
