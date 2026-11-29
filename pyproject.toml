@@ -31,3 +31,7 @@ addopts = "-q"
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+
+[tool.setuptools.packages.find]
+include = ["fais", "fais.*"]
+exclude = ["tests", "tests.*", "data", "data.*", "static", "static.*"]
