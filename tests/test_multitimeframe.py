@@ -54,11 +54,17 @@ def test_future_appends_do_not_change_prior_snapshot():
         "D1": make_frame(1440, 100),
     }
     full = build_multitimeframe_context(frames)
-    truncated = {tf: df[df.timestamp <= pd.Timestamp("2024-01-05T00:00:00Z")].copy()
-                 for tf, df in frames.items()}
-    shorter = build_multitimeframe_context(truncated)
+    altered = {}
+    cutoff = pd.Timestamp("2024-01-04T00:00:00Z")
+    for tf, frame in frames.items():
+        changed = frame.copy()
+        future = changed.timestamp > cutoff
+        for col in ("open", "high", "low", "close"):
+            changed.loc[future, col] = changed.loc[future, col] * 1.2
+        altered[tf] = changed
+    changed_context = build_multitimeframe_context(altered)
     target = pd.Timestamp("2024-01-04T00:00:00Z")
     a = full.loc[full.decision_time == target].iloc[0]
-    b = shorter.loc[shorter.decision_time == target].iloc[0]
+    b = changed_context.loc[changed_context.decision_time == target].iloc[0]
     for tf in ALL_TIMEFRAMES:
         assert a[f"{tf.lower()}_trend"] == b[f"{tf.lower()}_trend"]
