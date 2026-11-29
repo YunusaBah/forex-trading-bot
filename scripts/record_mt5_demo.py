@@ -67,7 +67,6 @@ def main() -> int:
                         "open": float(bar["open"]), "high": float(bar["high"]),
                         "low": float(bar["low"]), "close": float(bar["close"]),
                         "volume": float(bar["tick_volume"]),
-                        "source": "MetaQuotes-Demo",
                     }
                     exists = path.exists()
                     pd.DataFrame([row]).to_csv(path, mode="a", header=not exists, index=False)
