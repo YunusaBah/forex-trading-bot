@@ -33,8 +33,8 @@ def symbol_key(symbol: str) -> str:
 def _get_data_uncached(symbol: str = "EUR/USD"):
     symbol = canonical_symbol(symbol)
     key = symbol_key(symbol)
-    historical = Path(settings.data_dir) / "historical" / "histdata" / f"{key.lower()}_h1_histdata.csv"
-    live_demo = Path(settings.data_dir) / "live" / "mt5_demo" / f"{key.lower()}_h1_mt5_demo.csv"
+    historical = Path(settings.data_dir) / "historical" / "histdata" / f"{symbol.replace("/", "").lower()}_h1_histdata.csv"
+    live_demo = Path(settings.data_dir) / "live" / "mt5_demo" / f"{symbol.replace("/", "").lower()}_h1_mt5_demo.csv"
     candidates = [
         (historical, "HistData.com historical bid candles"),
         (live_demo, "MetaQuotes-Demo recorded completed candles"),
